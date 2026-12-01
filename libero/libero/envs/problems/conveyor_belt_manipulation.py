@@ -43,6 +43,13 @@ class Conveyor_Belt_Manipulation(BDDLBaseDomain):
     TRACK_CAM_POS = (0.20, 0.0, 1.55)
     TRACK_CAM_FOVY = 42             # vertical (across the belt); 4:3 images span x = -0.19 .. 0.59
     TRACK_CAM_SIZE = (384, 512)     # (height, width)
+    # Wrist camera. "original": robosuite's eye_in_hand (hand frame pos 0.05 0 0, looking along
+    # the fingers; the fingers are out of view). "tilted" (dataset v3): 5 cm further out and
+    # pitched 20 deg towards the fingers, so the fingertips and the bottle neck are in the
+    # bottom of the image during a grasp. Fitted to the v3 recordings (seed 400000, frame 0).
+    WRIST_CAMERA = "robot0_eye_in_hand"
+    WRIST_TILTED_POS = (0.10, 0.0, 0.0)
+    WRIST_TILTED_PITCH_DEG = -20.0
 
     def __init__(self, bddl_file_name, *args, **kwargs):
         self.workspace_name = "conveyor_belt"
@@ -71,6 +78,9 @@ class Conveyor_Belt_Manipulation(BDDLBaseDomain):
                 else {v: 1.0 for v in variants}
         self.bottle_defects = {}       # inspection bottle name -> defect type, or None if good
         self._bottle_looks = {}
+        self.wrist_camera = kwargs.pop("wrist_camera", "original")
+        if self.wrist_camera not in ("original", "tilted"):
+            raise ValueError(f"wrist_camera must be 'original' or 'tilted', not {self.wrist_camera!r}")
 
         kwargs.update(
             {"robots": [f"Mounted{robot_name}" for robot_name in kwargs["robots"]]}
@@ -102,6 +112,8 @@ class Conveyor_Belt_Manipulation(BDDLBaseDomain):
     def _setup_references(self):
         super()._setup_references()
         model = self.sim.model
+        if self.wrist_camera == "tilted":
+            self._tilt_wrist_camera(model)
         self._bottle_joint_ids = []
         # root body id -> (qpos address, qvel address) of that bottle's free joint
         self._bottle_root_to_adr = {}
@@ -149,6 +161,18 @@ class Conveyor_Belt_Manipulation(BDDLBaseDomain):
             for name, obj in self.objects_dict.items()
             if obj.category_name == "inspection_bottle"
         }
+
+    def _tilt_wrist_camera(self, model):
+        """Move the wrist camera to the v3 'tilted' pose, from robosuite's original one (set on
+        every model load, so it never compounds)."""
+        try:
+            cid = model.camera_name2id(self.WRIST_CAMERA)
+        except ValueError:
+            return
+        original = T.quat2mat(np.array([0.70710678, 0.70710678, 0.0, 0.0]))     # robosuite: wxyz 0 .707 .707 0
+        pitch = T.quat2mat(T.axisangle2quat(np.array([np.radians(self.WRIST_TILTED_PITCH_DEG), 0.0, 0.0])))
+        model.cam_quat[cid] = T.convert_quat(T.mat2quat(original @ pitch), to="wxyz")
+        model.cam_pos[cid] = self.WRIST_TILTED_POS
 
     def _reset_internal(self):
         super()._reset_internal()

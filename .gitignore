@@ -60,3 +60,9 @@ nohup.out
 # Result images for the docs. Do NOT ignore *.png everywhere: the simulation loads the
 # textures under libero/libero/assets/ and fails without them.
 docs/media/*.png
+
+# LeRobot datasets for joint training (from vla_joint_train_v3.zip)
+lerobot_data/
+.uv/
+.hf_home/
+.venv*/

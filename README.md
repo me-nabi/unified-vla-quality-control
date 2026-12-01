@@ -80,6 +80,18 @@ Per defect type on the test set, the share of defective bottles caught: crack 10
 | [`collect_demos.py`](collect_demos.py), [`convert_demos_to_lerobot.py`](convert_demos_to_lerobot.py), [`train_smolvla.yaml`](train_smolvla.yaml) | SmolVLA data collection, conversion and fine-tuning (single-bottle task) |
 | `rollout_smolvla.py`, `debug_*.py`, `test_*.py` | Older single-bottle demo (scripted, no policy despite the name) and debugging scripts |
 
+### One SmolVLA for the whole line (joint training, dataset v3)
+
+| Script | What it does |
+|---|---|
+| [`data_collection/line_v3.py`](data_collection/line_v3.py) | What the line looks like to SmolVLA: cameras, state, defect label, image sizes. Shared by the three scripts below |
+| [`data_collection/record_line_v3.py`](data_collection/record_line_v3.py) | Teacher demonstrations: whole line runs (`--mode line`) and pick-only runs (`--mode pick`), with smooth moves and deliberate miss-and-retry examples |
+| [`data_collection/convert_line_v3.py`](data_collection/convert_line_v3.py) | Recordings to the LeRobot dataset `lerobot_data/conveyor_v3` |
+| [`vla_training/train_joint.py`](vla_training/train_joint.py), [`run_joint_training.sh`](vla_training/run_joint_training.sh) | Training: belt control, pick and place, and defect head in one model |
+| [`vla_training/eval_joint.py`](vla_training/eval_joint.py) | Live test: the model runs the line alone on 50 new scenes (or `--teacher`) |
+| [`tools/make_joint_package.py`](tools/make_joint_package.py) | Packs code, dataset and eye-test weights into one zip for a training computer |
+| [`tools/setup_line_env.sh`](tools/setup_line_env.sh) | One environment for all of it (Python 3.12, torch 2.11, lerobot 0.6.1, MuJoCo, robosuite) |
+
 ---
 
 ## Setup
@@ -133,7 +145,22 @@ python convert_demos_to_lerobot.py           # -> lerobot_dataset/
 lerobot-train --config_path=train_smolvla.yaml
 ```
 
-Policy inputs: two cameras (`agentview` and the wrist camera, 256×256) and 8 numbers of robot state (7 joint positions and the gripper). Outputs: a 7-number end-effector action (position change, rotation change, gripper), sent through an operational-space controller. Language instruction: *"pick the defective bottle from the conveyor belt and place it in the reject bin"*.
+**One SmolVLA for the whole line (joint training):**
+
+```bash
+bash tools/setup_line_env.sh                                            # once: ./.venv with everything
+source .venv/bin/activate
+python -m data_collection.record_line_v3 --mode line --episodes 702 --workers 3   # recordings/line_v3
+python -m data_collection.record_line_v3 --mode pick --episodes 600 --workers 3   # recordings/pick_v3
+python -m data_collection.convert_line_v3                               # -> lerobot_data/conveyor_v3
+bash vla_training/run_joint_training.sh                                 # or: python tools/make_joint_package.py
+python -m vla_training.eval_joint --model training_output/joint_v3/final           # live test, 50 scenes
+python -m vla_training.eval_joint --teacher                             # the teacher on the same scenes
+```
+
+The joint model sees four cameras (front view at 256 px, a tilted wrist camera with the fingertips in view, and the two close-up cameras at the pick area, each 512 px) and 12 numbers of state (7 joints, finger joint, hand position, finger opening). It outputs 50 future actions of 8 numbers (6 arm, gripper, belt run/stop) and, from a defect head on the close-up image tokens, what is at the pick area. Same instruction every time: *"inspect the bottles on the conveyor and put every defective bottle in the reject box"*.
+
+Single-bottle policy inputs: two cameras (`agentview` and the wrist camera, 256×256) and 8 numbers of robot state (7 joint positions and the gripper). Outputs: a 7-number end-effector action (position change, rotation change, gripper), sent through an operational-space controller. Language instruction: *"pick the defective bottle from the conveyor belt and place it in the reject bin"*.
 
 Datasets and checkpoints are not stored in git, because they are too large; the metric reports in `inspection_models/*.json` are.
 
@@ -150,7 +177,8 @@ Datasets and checkpoints are not stored in git, because they are too large; the 
 - [x] Reliable scripted pick-and-place
 - [x] Realistic, randomized defects, and a vision inspection station trained on simulated data
 - [x] Evaluation over many seeds: line success, missed defects, false rejects
-- [ ] Demo collection on the inspection line (moving belt, shared pick-and-place, one controller config), then SmolVLA retraining
+- [x] Demo collection on the inspection line (moving belt, shared pick-and-place, one controller config), then SmolVLA retraining
+- [x] One SmolVLA for the whole line (first live test: 17 of 50 scenes fully right; v3 data and training prepared)
 - [ ] End-to-end policy control, with the script only as a fallback
 - [ ] Broader randomization (textures, backgrounds, camera models) and a real-image test set
 - [ ] Datasets and checkpoints published on the Hugging Face Hub

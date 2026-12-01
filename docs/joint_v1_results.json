@@ -1,0 +1,410 @@
+{
+ "source": "Recovered on 2026-12-01 from the claude.ai artifact 'One-Model Inspection Line' (the original training_output/joint/* files were deleted). Numbers as the report shows them.",
+ "training": {
+  "dataset": "lerobot_data/conveyor_line (line_v1 375 + line_v2 228 runs = 603 runs, 352,057 frames, 4.2 GB)",
+  "state_dim": 8,
+  "cameras": [
+   "agentview 256",
+   "wrist 256",
+   "pick_front 512",
+   "pick_back 512"
+  ],
+  "steps": 20000,
+  "batch": 36,
+  "hours": 13.7,
+  "gpu": "RTX 2000 Ada 8 GB",
+  "best_step": 18000,
+  "base": "me-nabi/smolvla-libero-100k-final + eye-test vision/connector (frozen)",
+  "trained_params_M": 103.6,
+  "total_params_M": 450,
+  "defect_weight": 0.2,
+  "idle_weight": 0.3,
+  "lr": 0.0001,
+  "val_action_loss_by_checkpoint": {
+   "2000": 0.263,
+   "4000": 0.227,
+   "6000": 0.199,
+   "8000": 0.187,
+   "10000": 0.168,
+   "12000": 0.164,
+   "14000": 0.161,
+   "16000": 0.158,
+   "18000": 0.153,
+   "20000": 0.155
+  }
+ },
+ "offline_31_heldout_runs": {
+  "belt_decision_right": 0.99,
+  "defects_caught": 1.0,
+  "good_flagged": 0.018,
+  "defect_type_right": 0.94
+ },
+ "live_test": {
+  "script": "vla_training/eval_joint.py",
+  "seeds": "300000-300049",
+  "replan": 10,
+  "defect_frames_recognised": [
+   1502,
+   1526
+  ],
+  "good_frames_flagged": [
+   18,
+   586
+  ],
+  "defect_type_right": 0.9,
+  "defective_rejected": [
+   26,
+   66
+  ],
+  "good_rejected": [
+   2,
+   184
+  ],
+  "scenes_right_model": [
+   17,
+   50
+  ],
+  "scenes_right_teacher": [
+   46,
+   50
+  ],
+  "success_by_defect_count": {
+   "0": [
+    5,
+    7
+   ],
+   "1": [
+    9,
+    20
+   ],
+   "2": [
+    3,
+    23
+   ]
+  },
+  "causes": {
+   "grasp": 15,
+   "pass": 12,
+   "drop": 3,
+   "good": 2,
+   "nostop": 1
+  },
+  "crack_missed_most": 13,
+  "teacher_failed_seeds": [
+   300003,
+   300008,
+   300019,
+   300038
+  ],
+  "scenes": [
+   {
+    "seed": 300000,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300001,
+    "result": "success",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300002,
+    "result": "grasp",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300003,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": false
+   },
+   {
+    "seed": 300004,
+    "result": "pass",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300005,
+    "result": "drop",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300006,
+    "result": "success",
+    "defective": 0,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300007,
+    "result": "drop",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300008,
+    "result": "nostop",
+    "defective": 1,
+    "teacher_ok": false
+   },
+   {
+    "seed": 300009,
+    "result": "good",
+    "defective": 0,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300010,
+    "result": "pass",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300011,
+    "result": "pass",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300012,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300013,
+    "result": "success",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300014,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300015,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300016,
+    "result": "success",
+    "defective": 0,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300017,
+    "result": "pass",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300018,
+    "result": "grasp",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300019,
+    "result": "grasp",
+    "defective": 1,
+    "teacher_ok": false
+   },
+   {
+    "seed": 300020,
+    "result": "pass",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300021,
+    "result": "good",
+    "defective": 0,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300022,
+    "result": "success",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300023,
+    "result": "success",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300024,
+    "result": "pass",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300025,
+    "result": "success",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300026,
+    "result": "success",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300027,
+    "result": "pass",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300028,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300029,
+    "result": "success",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300030,
+    "result": "success",
+    "defective": 0,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300031,
+    "result": "success",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300032,
+    "result": "pass",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300033,
+    "result": "pass",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300034,
+    "result": "success",
+    "defective": 0,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300035,
+    "result": "success",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300036,
+    "result": "success",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300037,
+    "result": "success",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300038,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": false
+   },
+   {
+    "seed": 300039,
+    "result": "success",
+    "defective": 0,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300040,
+    "result": "success",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300041,
+    "result": "pass",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300042,
+    "result": "grasp",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300043,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300044,
+    "result": "pass",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300045,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300046,
+    "result": "drop",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300047,
+    "result": "grasp",
+    "defective": 1,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300048,
+    "result": "grasp",
+    "defective": 2,
+    "teacher_ok": true
+   },
+   {
+    "seed": 300049,
+    "result": "pass",
+    "defective": 1,
+    "teacher_ok": true
+   }
+  ]
+ },
+ "data_facts": {
+  "picks": 700,
+  "grasp_frames_share": 0.13,
+  "belt_running_share": 0.62,
+  "dented": 61,
+  "cracked": 120,
+  "one_pick_steps": 151
+ }
+}

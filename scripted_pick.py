@@ -17,6 +17,20 @@ Gripper convention: -1 = open, +1 = close. Actions are OSC_POSE deltas in [-1, 1
 Every action also levels the gripper so it points straight down. With zero
 rotation commands the OSC just keeps whatever orientation it was knocked into;
 a tilted gripper swings the bottle and needs more reach.
+
+Teacher options used for the v3 recordings (both off by default, so the line demo and the
+inference scripts behave exactly as before):
+  * smooth=True: every move (approach, descend, lift, transfer, lower, retreat) follows a
+    minimum-jerk reference from where the hand was when the phase began to the phase's goal,
+    and the proportional action tracks that reference. Each phase's command starts near 0,
+    swells and fades out (bell-shaped speed), with no momentum carried into the next phase.
+    This is the shape measured in the v3 dataset (e.g. approach |a| 0.03, 0.10, 0.22, 0.36,
+    0.50 ... peak ~0.77 at step 8; descend peak ~0.75 at step 3). REF_SPEED sets the mean
+    reference speed per phase.
+  * miss_offset: (dx, dy) in metres added to the grasp target on the FIRST attempt only: a
+    deliberately mis-aimed grasp, so the recording shows the miss, the lift and the retry on
+    the true target. The fingers close on nothing, the lift's grip check fails and attempt 2
+    goes to the real bottle. `planned_misses` says how many attempts were planned to fail.
 """
 import numpy as np
 import robosuite.utils.transform_utils as T
@@ -45,6 +59,8 @@ PICK_ZONE_X = (-0.04, 0.04)
 # Release spots relative to the bin centre, along its 15 cm long (x) axis.
 # Two bottles (4.4 cm wide) fit side by side.
 BIN_SLOTS = [(-0.035, 0.0), (0.035, 0.0)]
+BIN_HALF_X = 0.074      # inner half length of the box (reject_bin.xml: walls at +-0.077, 3 mm thick)
+BIN_MARGIN = 0.012      # with bottle_radius given, the slot keeps the bottle this far from the end walls
 
 GRASP_STEPS = 30
 SETTLE_STEPS = 10   # hold still above the slot before opening, so a swinging bottle doesn't tip
@@ -52,6 +68,11 @@ CARRY_VMAX = 0.5    # slower moves while holding a bottle: it hangs from a neck 
 LOWER_VMAX = 0.3
 RELEASE_STEPS = 20
 MAX_ATTEMPTS = 2
+# smooth=True: mean speed (m per step) of the minimum-jerk reference in each phase, and its
+# shortest duration. Chosen so the phase lengths match the v3 recordings (approach ~27 steps,
+# descend ~9, lift ~12, transfer ~33, lower ~36, retreat ~10).
+REF_SPEED = {"approach": 0.010, "descend": 0.020, "lift": 0.016, "transfer": 0.009, "lower": 0.0035, "retreat": 0.014}
+REF_MIN_STEPS = 4
 
 STATUS = {
     "approach": "POSITIONING OVER TARGET",
@@ -93,15 +114,28 @@ class ScriptedPicker:
     target: what the vision system measured, dict(label, xy, top_z).
     bin_xy, bin_z: where the reject box stands (cell calibration)."""
 
-    def __init__(self, target, bin_xy, bin_z, slot=0, log=print):
+    def __init__(self, target, bin_xy, bin_z, slot=0, log=print, smooth=False, miss_offset=None, slot_jitter=(0.0, 0.0),
+                 bottle_radius=None, held_offset=None):
         self.target = target["label"]
-        self.xy = np.asarray(target["xy"], float)
+        self.true_xy = np.asarray(target["xy"], float)
+        self.miss_offset = None if miss_offset is None else np.asarray(miss_offset, float)
+        self.planned_misses = 0 if self.miss_offset is None else 1
+        self.max_attempts = MAX_ATTEMPTS + self.planned_misses
+        self.xy = self.true_xy + (self.miss_offset if self.miss_offset is not None else 0.0)
+        self.smooth = bool(smooth)
+        self._ref_start = None
         self.top_z = float(target["top_z"])
         height = self.top_z - BELT_Z
         self.grasp_z = BELT_Z + max(GRASP_FRACTION * height, MIN_GRASP_DZ)
         self.approach_z = max(BELT_Z + APPROACH_DZ, self.top_z + 0.05)
         self.bin_xy, self.bin_z = np.asarray(bin_xy, float), float(bin_z)
-        self.slot_offset = np.array(BIN_SLOTS[slot % len(BIN_SLOTS)])
+        self.slot_offset = np.array(BIN_SLOTS[slot % len(BIN_SLOTS)]) + np.asarray(slot_jitter, float)
+        # held_offset: optional callable obs -> (dx, dy) of the held bottle's base relative to the hand
+        # (a teacher with ground truth): the bottle, not the hand, is then put on the slot.
+        self.held_offset = held_offset
+        if bottle_radius is not None:      # wide bottles: keep clear of the box's end walls
+            limit = BIN_HALF_X - bottle_radius - BIN_MARGIN
+            self.slot_offset[0] = float(np.clip(self.slot_offset[0], -limit, limit))
         self.log = log
         self._last_z = None
         self._still_steps = 0
@@ -117,6 +151,17 @@ class ScriptedPicker:
     @property
     def done(self):
         return self.phase == "done"
+
+    @property
+    def missing_on_purpose(self):
+        """True while the deliberately mis-aimed first attempt runs (approach, descend, grasp)."""
+        return self.attempt <= self.planned_misses and self.phase in ("approach", "descend", "grasp")
+
+    @property
+    def unplanned_failures(self):
+        """Grasp attempts that failed although they aimed at the true target."""
+        failed = self.attempt - 1 + (0 if self.succeeded or self.phase != "done" else 1)
+        return max(0, failed - self.planned_misses)
 
     @property
     def status(self):
@@ -142,6 +187,20 @@ class ScriptedPicker:
         q = obs["robot0_gripper_qpos"]
         return float(abs(q[0]) + abs(q[1]))
 
+    def _ref(self, eef, goal, t):
+        """Point to track: the goal itself, or (smooth) the minimum-jerk reference from the hand
+        position at the start of this phase to the goal."""
+        goal = np.asarray(goal, float)
+        if not self.smooth:
+            return goal
+        if t == 0 or self._ref_start is None:
+            self._ref_start = np.array(eef, float)
+        dist = float(np.linalg.norm(goal - self._ref_start))
+        duration = max(REF_MIN_STEPS, dist / REF_SPEED[self.phase])
+        tau = min(1.0, (t + 1) / duration)
+        s = tau ** 3 * (10 - 15 * tau + 6 * tau ** 2)
+        return self._ref_start + (goal - self._ref_start) * s
+
     def step(self, obs):
         eef = obs["robot0_eef_pos"]
         speed = 0.0 if self._prev_eef is None else float(np.linalg.norm(eef - self._prev_eef))
@@ -154,14 +213,14 @@ class ScriptedPicker:
 
         if self.phase == "approach":
             target = [x, y, self.approach_z]
-            action[:3] = p_action(eef, target, gain=12.0)
+            action[:3] = p_action(eef, self._ref(eef, target, t), gain=12.0)
             close_xy = np.linalg.norm(eef[:2] - self.xy) < 0.015
             if (close_xy and abs(eef[2] - target[2]) < 0.02) or t > 100:
                 self._goto("descend", "(timeout)" if t > 100 else "")
 
         elif self.phase == "descend":
             target = [x, y, self.grasp_z]
-            action[:3] = p_action(eef, target, gain=10.0)
+            action[:3] = p_action(eef, self._ref(eef, target, t), gain=10.0)
             stalled = self._stalled(eef[2])
             if eef[2] < target[2] + 0.01 or stalled or t > 60:
                 self.hold_dz = float(eef[2] - BELT_Z)
@@ -176,30 +235,36 @@ class ScriptedPicker:
 
         elif self.phase == "lift":
             self.carry_z = max(SAFE_Z, CARRY_CLEARANCE_Z + self.hold_dz)
-            action[:3] = p_action(eef, [eef[0], eef[1], self.carry_z], gain=10.0)
+            lift_xy = eef[:2] if not self.smooth or self._ref_start is None or t == 0 else self._ref_start[:2]
+            action[:3] = p_action(eef, self._ref(eef, [lift_xy[0], lift_xy[1], self.carry_z], t), gain=10.0)
             action[6] = 1.0
             if eef[2] > self.carry_z - 0.02 or t > 80:
                 opening = self.finger_opening(obs)
                 if opening < GRIP_HOLDING:
-                    if self.attempt < MAX_ATTEMPTS:
+                    if self.attempt < self.max_attempts:
                         self.attempt += 1
+                        if self.attempt > self.planned_misses:
+                            self.xy = self.true_xy.copy()           # retries aim at the true target
                         self._goto("approach", f"(fingers closed on nothing ({opening:.3f}), retrying)")
                     else:
                         self._goto("retreat", "(grasp missed, giving up)")
                 else:
                     self.drop_xy = self.bin_xy + self.slot_offset
+                    if self.held_offset is not None:
+                        self.drop_xy = self.drop_xy - np.asarray(self.held_offset(obs), float)[:2]
                     self._goto("transfer", f"(holding, finger opening {opening:.3f})")
 
         elif self.phase == "transfer":
-            action[:3] = p_action(eef, [self.drop_xy[0], self.drop_xy[1], self.carry_z], gain=10.0, vmax=CARRY_VMAX)
+            action[:3] = p_action(eef, self._ref(eef, [self.drop_xy[0], self.drop_xy[1], self.carry_z], t),
+                                  gain=10.0, vmax=CARRY_VMAX)
             action[6] = 1.0
-            arrived = np.linalg.norm(eef[:2] - self.drop_xy) < 0.01 and speed < 0.002
+            arrived = np.linalg.norm(eef[:2] - self.drop_xy) < (0.006 if self.smooth else 0.01) and speed < 0.002
             if arrived or t > 120:
                 self._goto("lower", "(timeout)" if t > 120 else "")
 
         elif self.phase == "lower":
             target = [self.drop_xy[0], self.drop_xy[1], self.bin_z + self.hold_dz + RELEASE_GAP]
-            action[:3] = p_action(eef, target, gain=8.0, vmax=LOWER_VMAX)
+            action[:3] = p_action(eef, self._ref(eef, target, t), gain=8.0, vmax=LOWER_VMAX)
             action[6] = 1.0
             stalled = self._stalled(eef[2])
             if eef[2] < target[2] + 0.005 or stalled or t > 60:
@@ -219,7 +284,9 @@ class ScriptedPicker:
                 self._goto("retreat")
 
         elif self.phase == "retreat":
-            action[:3] = p_action(eef, [eef[0], eef[1], max(SAFE_Z, self.carry_z - 0.04)], gain=8.0)
+            back_xy = eef[:2] if not self.smooth or self._ref_start is None or t == 0 else self._ref_start[:2]
+            action[:3] = p_action(eef, self._ref(eef, [back_xy[0], back_xy[1], max(SAFE_Z, self.carry_z - 0.04)], t),
+                                  gain=8.0)
             if eef[2] > SAFE_Z - 0.02 or t > 60:
                 self._goto("done")
 
