@@ -155,15 +155,24 @@ def run(cmd, env):
         return proc.wait()
 
 
-def run_retrying(cmd, env, tries=4):
-    """run(), started again when the GPU ran out of memory (exit code OOM_EXIT): train_joint.py then
-    picks a smaller micro-batch and resumes from the last checkpoint."""
-    for attempt in range(tries):
+def run_retrying(cmd, env, tries=4, crash_restarts=3):
+    """run(), started again when the GPU ran out of memory (exit code OOM_EXIT: train_joint.py then
+    picks a smaller micro-batch) or when it crashed for another reason (up to crash_restarts times).
+    Either way it resumes from the last checkpoint. Ctrl+C (130) and success (0) end it."""
+    oom = crashes = 0
+    while True:
         code = run(cmd, env)
-        if code != OOM_EXIT:
-            return code
-        print("  restarting with a smaller micro-batch ...", flush=True)
-    return code
+        if code == OOM_EXIT and oom < tries:
+            oom += 1
+            print("  restarting with a smaller micro-batch ...", flush=True)
+            continue
+        if code not in (0, 130, OOM_EXIT) and crashes < crash_restarts and "--self-check" not in cmd:
+            crashes += 1
+            print(f"\n  training stopped with exit code {code}: restarting from the last checkpoint in 60 s "
+                  f"({crashes}/{crash_restarts}) ...", flush=True)
+            time.sleep(60)
+            continue
+        return code
 
 
 def pack_results():

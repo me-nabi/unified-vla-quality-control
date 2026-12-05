@@ -731,11 +731,15 @@ def main():
 
     signal.signal(signal.SIGINT, on_signal)
 
-    sampler = WeightedStream(weights, seed=args.seed * 1_000_003 + step)
-    dl = torch.utils.data.DataLoader(train_ds, batch_size=bs, sampler=sampler, num_workers=args.workers,
-                                     pin_memory=device == "cuda", persistent_workers=args.workers > 0,
-                                     prefetch_factor=4 if args.workers > 0 else None, drop_last=True)
+    def make_loader():
+        sampler = WeightedStream(weights, seed=args.seed * 1_000_003 + step)
+        return torch.utils.data.DataLoader(train_ds, batch_size=bs, sampler=sampler, num_workers=args.workers,
+                                           pin_memory=device == "cuda", persistent_workers=args.workers > 0,
+                                           prefetch_factor=4 if args.workers > 0 else None, drop_last=True)
+
+    dl = make_loader()
     it = iter(dl)
+    loader_restarts = 0
     policy.train()
     head.train()
     t0, t_log, run_steps = time.time(), time.time(), 0
@@ -746,11 +750,23 @@ def main():
         for _ in range(accum):
             try:
                 raw = next(it)
-            except Exception:                    # Ctrl+C also stops the data workers: save what we have
+            except Exception as e:               # Ctrl+C also stops the data workers: save what we have
                 if stop["now"]:
                     broken = True
                     break
-                raise
+                # a data worker died (e.g. its shared memory was removed by the OS): start fresh workers
+                # and carry on; the batch is drawn again, so the training itself is unaffected
+                loader_restarts += 1
+                if loader_restarts > 20:
+                    raise
+                print(f"  data loading failed at step {step} ({type(e).__name__}: {str(e).splitlines()[0][:120]}); "
+                      f"restarting the data workers ({loader_restarts}/20)", flush=True)
+                del it, dl
+                free_gpu_cache()
+                time.sleep(5)
+                dl = make_loader()
+                it = iter(dl)
+                raw = next(it)
             batch, y = strip(raw, drop)
             try:
                 b = pre(batch)
