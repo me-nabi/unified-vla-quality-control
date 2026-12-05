@@ -4,6 +4,8 @@
     python -m vla_training.run_joint_training --steps 10000 # shorter
     python -m vla_training.run_joint_training --check-only  # only the checks and the self-check
     python -m vla_training.run_joint_training --skip-check
+    # on a cloud server: data from the Hub, every checkpoint backed up to the Hub, resume from it
+    python -m vla_training.run_joint_training --hub-data <you>/conveyor-v3-data --hub-repo <you>/smolvla-conveyor-joint-v3
 
 1. checks before anything heavy, each with a clear message:
      Python 3.12, every package at the exact version in requirements_joint.txt (torch 2.11.0
@@ -190,6 +192,8 @@ def main():
     p.add_argument("--skip-check", action="store_true", help="skip the self-check")
     p.add_argument("--check-only", action="store_true", help="only the checks and the self-check")
     p.add_argument("--no-resume", action="store_true", help="start the training again from the beginning")
+    p.add_argument("--hub-data", default=None, help="private HF dataset repo to download the dataset and eye-test "
+                   "weights from first (vla_training/hub_sync.py push-data made it); already complete files are skipped")
     args, extra = p.parse_known_args()                       # anything else goes to train_joint.py
 
     print("=== SmolVLA joint training (belt + defects + pick/place) ===")
@@ -198,6 +202,11 @@ def main():
     check_python_and_packages()
     check_gpu()
     check_disk(NEED_GB if not os.path.exists(os.path.join(OUT, "checkpoints", "last")) else 6)
+    if args.hub_data:
+        print(f"  dataset from the Hub ({args.hub_data}) ...", flush=True)
+        if subprocess.call([sys.executable, "-m", "vla_training.hub_sync", "pull-data", "--repo", args.hub_data],
+                           cwd=ROOT) != 0:
+            fail(f"could not download the dataset from {args.hub_data} (HF_TOKEN set? run again to resume)")
     check_data()
 
     env = dict(os.environ)
@@ -208,7 +217,8 @@ def main():
     print(f"models (first run downloads ~3 GB into {env['HF_HOME']}):")
     download_models()
 
-    workers = args.workers if args.workers is not None else max(2, min(8, (os.cpu_count() or 4) - 2))
+    # video decoding runs in the data workers: on a 16-vCPU server it, not the GPU, sets the pace
+    workers = args.workers if args.workers is not None else max(2, min(14, (os.cpu_count() or 4) - 2))
     base = [sys.executable, "-m", "vla_training.train_joint", "--workers", str(workers), "--batch-size", args.batch_size]
     if not args.skip_check:
         print("\n--- self-check (a few minutes): training, checkpoint, resume, validation on a few frames ---")

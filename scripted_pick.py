@@ -59,7 +59,10 @@ PICK_ZONE_X = (-0.04, 0.04)
 # Release spots relative to the bin centre, along its 15 cm long (x) axis.
 # Two bottles (4.4 cm wide) fit side by side.
 BIN_SLOTS = [(-0.035, 0.0), (0.035, 0.0)]
+# Three bottles (3-defect runs): two side by side at the front, one centred at the back.
+BIN_SLOTS_3 = [(-0.040, -0.022), (0.040, -0.022), (0.0, 0.024)]
 BIN_HALF_X = 0.074      # inner half length of the box (reject_bin.xml: walls at +-0.077, 3 mm thick)
+BIN_HALF_Y = 0.054      # inner half width (walls at +-0.057)
 BIN_MARGIN = 0.012      # with bottle_radius given, the slot keeps the bottle this far from the end walls
 
 GRASP_STEPS = 30
@@ -115,7 +118,7 @@ class ScriptedPicker:
     bin_xy, bin_z: where the reject box stands (cell calibration)."""
 
     def __init__(self, target, bin_xy, bin_z, slot=0, log=print, smooth=False, miss_offset=None, slot_jitter=(0.0, 0.0),
-                 bottle_radius=None, held_offset=None):
+                 bottle_radius=None, held_offset=None, slots=None, retarget=None):
         self.target = target["label"]
         self.true_xy = np.asarray(target["xy"], float)
         self.miss_offset = None if miss_offset is None else np.asarray(miss_offset, float)
@@ -129,13 +132,19 @@ class ScriptedPicker:
         self.grasp_z = BELT_Z + max(GRASP_FRACTION * height, MIN_GRASP_DZ)
         self.approach_z = max(BELT_Z + APPROACH_DZ, self.top_z + 0.05)
         self.bin_xy, self.bin_z = np.asarray(bin_xy, float), float(bin_z)
-        self.slot_offset = np.array(BIN_SLOTS[slot % len(BIN_SLOTS)]) + np.asarray(slot_jitter, float)
+        slots = BIN_SLOTS if slots is None else slots
+        self.slot_offset = np.array(slots[slot % len(slots)], float) + np.asarray(slot_jitter, float)
+        # retarget: optional callable () -> (x, y) of the bottle now (a teacher with ground truth):
+        # a retry aims where the bottle is after a miss may have nudged it, not where it was
+        self.retarget = retarget
         # held_offset: optional callable obs -> (dx, dy) of the held bottle's base relative to the hand
         # (a teacher with ground truth): the bottle, not the hand, is then put on the slot.
         self.held_offset = held_offset
         if bottle_radius is not None:      # wide bottles: keep clear of the box's end walls
             limit = BIN_HALF_X - bottle_radius - BIN_MARGIN
             self.slot_offset[0] = float(np.clip(self.slot_offset[0], -limit, limit))
+            limit_y = BIN_HALF_Y - bottle_radius - 0.004
+            self.slot_offset[1] = float(np.clip(self.slot_offset[1], -limit_y, limit_y))
         self.log = log
         self._last_z = None
         self._still_steps = 0
@@ -244,6 +253,8 @@ class ScriptedPicker:
                     if self.attempt < self.max_attempts:
                         self.attempt += 1
                         if self.attempt > self.planned_misses:
+                            if self.retarget is not None:
+                                self.true_xy = np.asarray(self.retarget(), float)[:2]
                             self.xy = self.true_xy.copy()           # retries aim at the true target
                         self._goto("approach", f"(fingers closed on nothing ({opening:.3f}), retrying)")
                     else:

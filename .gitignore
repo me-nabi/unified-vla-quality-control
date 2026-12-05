@@ -66,3 +66,4 @@ lerobot_data/
 .uv/
 .hf_home/
 .venv*/
+.cache/

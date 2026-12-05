@@ -16,8 +16,12 @@ cd "$(dirname "$0")/.."
 VENV=${VENV:-.venv}
 UV_VERSION=0.11.19
 PY_VERSION=3.12.0
-TORCH_INDEX=${TORCH_INDEX:-https://download.pytorch.org/whl/cu126}
-TORCH_TAG=${TORCH_TAG:-cu126}
+# cu126 (tested) up to Hopper/Ada; Blackwell (compute capability 10+, e.g. RTX Pro 6000) needs cu128.
+if [ -z "${TORCH_TAG:-}" ]; then
+    CC=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1)
+    if [ "${CC%%.*}" -ge 10 ] 2>/dev/null; then TORCH_TAG=cu128; else TORCH_TAG=cu126; fi
+fi
+TORCH_INDEX=${TORCH_INDEX:-https://download.pytorch.org/whl/$TORCH_TAG}
 PYPI=https://pypi.org/simple
 REQ=vla_training/requirements_joint.txt
 export PATH="$PWD/.uv:$PATH"
@@ -48,8 +52,12 @@ if ! has "import platform; assert platform.python_version() == '$PY_VERSION'"; t
     rm -rf "$VENV"
     uv venv --python "$PY_VERSION" --seed "$VENV"
 fi
-if ! has "import torch, torchvision; assert torch.__version__.startswith('2.11.0') and torchvision.__version__.startswith('0.26.0')"; then
-    if [ "$TORCH_TAG" != "cpu" ]; then
+if ! has "import torch, torchvision; assert torch.__version__ == '2.11.0+$TORCH_TAG' and torchvision.__version__.startswith('0.26.0')"; then
+    if [ "$TORCH_TAG" != "cpu" ] && [ "$TORCH_TAG" != "cu126" ]; then
+        echo "[1-2/4] torch 2.11.0 + torchvision 0.26.0 ($TORCH_TAG) with its CUDA libraries ..."
+        uv pip install --python "$PY" --index-url "$PYPI" --extra-index-url "$TORCH_INDEX" --index-strategy unsafe-best-match \
+            "torch==2.11.0+$TORCH_TAG" "torchvision==0.26.0+$TORCH_TAG" -c "$REQ"
+    elif [ "$TORCH_TAG" != "cpu" ]; then
         echo "[1/4] CUDA 12.6 libraries (~3 GB) ..."
         # shellcheck disable=SC2086
         uv pip install --python "$PY" --index-url "$PYPI" $CUDA_PINS $TORCH_OTHER_DEPS -c "$REQ"
@@ -57,8 +65,10 @@ if ! has "import torch, torchvision; assert torch.__version__.startswith('2.11.0
         # shellcheck disable=SC2086
         uv pip install --python "$PY" --index-url "$PYPI" $TORCH_OTHER_DEPS -c "$REQ"
     fi
-    echo "[2/4] torch 2.11.0 + torchvision 0.26.0 ($TORCH_TAG) ..."
-    uv pip install --python "$PY" --index-url "$TORCH_INDEX" --no-deps "torch==2.11.0+$TORCH_TAG" "torchvision==0.26.0+$TORCH_TAG"
+    if [ "$TORCH_TAG" = "cpu" ] || [ "$TORCH_TAG" = "cu126" ]; then
+        echo "[2/4] torch 2.11.0 + torchvision 0.26.0 ($TORCH_TAG) ..."
+        uv pip install --python "$PY" --index-url "$TORCH_INDEX" --no-deps "torch==2.11.0+$TORCH_TAG" "torchvision==0.26.0+$TORCH_TAG"
+    fi
 fi
 if ! has "import lerobot, transformers; assert lerobot.__version__ == '0.6.1' and transformers.__version__ == '5.5.4'"; then
     echo "[3/4] LeRobot 0.6.1, transformers 5.5.4 ..."

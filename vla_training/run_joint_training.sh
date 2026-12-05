@@ -12,7 +12,14 @@ set -e
 cd "$(dirname "$0")/.."
 UV_VERSION=0.11.19
 PY_VERSION=3.12.0
-TORCH_INDEX=https://download.pytorch.org/whl/cu126
+# CUDA build of torch: cu126 (the tested one) for every GPU up to Hopper (H100/H200, L40S, RTX 40xx,
+# RTX 2000 Ada); Blackwell (RTX Pro 6000, RTX 50xx, B200: compute capability 10+) needs cu128.
+# Override with TORCH_CUDA=cu126|cu128|cu130.
+if [ -z "${TORCH_CUDA:-}" ]; then
+    CC=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1)
+    if [ "${CC%%.*}" -ge 10 ] 2>/dev/null; then TORCH_CUDA=cu128; else TORCH_CUDA=cu126; fi
+fi
+TORCH_INDEX=https://download.pytorch.org/whl/$TORCH_CUDA
 PYPI=https://pypi.org/simple
 REQ=vla_training/requirements_joint.txt
 export PATH="$PWD/.uv:$PATH"
@@ -42,7 +49,7 @@ env_ok() {
 import sys, platform
 assert platform.python_version() == "$PY_VERSION"
 import torch, torchvision, lerobot, transformers
-assert torch.__version__.startswith("2.11.0+cu") and torchvision.__version__.startswith("0.26.0")
+assert torch.__version__ == "2.11.0+$TORCH_CUDA" and torchvision.__version__.startswith("0.26.0")
 assert lerobot.__version__ == "0.6.1" and transformers.__version__ == "5.5.4"
 EOF
 }
@@ -58,15 +65,22 @@ problem() {
 # 2. Python 3.12.0 + exact packages
 if ! env_ok; then
     if [ -d .venv ]; then echo "Rebuilding .venv (wrong or incomplete versions) ..."; rm -rf .venv; fi
-    echo "Installing Python $PY_VERSION, PyTorch 2.11.0 (CUDA 12.6) and LeRobot 0.6.1 - a few minutes the first time ..."
+    echo "Installing Python $PY_VERSION, PyTorch 2.11.0 ($TORCH_CUDA) and LeRobot 0.6.1 - a few minutes the first time ..."
     uv venv --python "$PY_VERSION" --seed .venv || problem "could not create .venv with Python $PY_VERSION"
-    echo "[1/3] CUDA 12.6 libraries (~3 GB, from pypi.org) ..."
-    # shellcheck disable=SC2086
-    uv pip install --python .venv/bin/python --index-url "$PYPI" $CUDA_PINS $TORCH_OTHER_DEPS -c "$REQ" \
-        || problem "installing the CUDA libraries failed"
-    echo "[2/3] torch 2.11.0 + torchvision 0.26.0 (CUDA 12.6 build, from download.pytorch.org) ..."
-    uv pip install --python .venv/bin/python --index-url "$TORCH_INDEX" --no-deps \
-        "torch==2.11.0+cu126" "torchvision==0.26.0+cu126" || problem "installing torch failed"
+    if [ "$TORCH_CUDA" = cu126 ]; then
+        echo "[1/3] CUDA 12.6 libraries (~3 GB, from pypi.org) ..."
+        # shellcheck disable=SC2086
+        uv pip install --python .venv/bin/python --index-url "$PYPI" $CUDA_PINS $TORCH_OTHER_DEPS -c "$REQ" \
+            || problem "installing the CUDA libraries failed"
+        echo "[2/3] torch 2.11.0 + torchvision 0.26.0 (CUDA 12.6 build, from download.pytorch.org) ..."
+        uv pip install --python .venv/bin/python --index-url "$TORCH_INDEX" --no-deps \
+            "torch==2.11.0+cu126" "torchvision==0.26.0+cu126" || problem "installing torch failed"
+    else
+        echo "[1-2/3] torch 2.11.0 + torchvision 0.26.0 ($TORCH_CUDA build) with its CUDA libraries ..."
+        uv pip install --python .venv/bin/python --index-url "$PYPI" --extra-index-url "$TORCH_INDEX" \
+            --index-strategy unsafe-best-match "torch==2.11.0+$TORCH_CUDA" "torchvision==0.26.0+$TORCH_CUDA" -c "$REQ" \
+            || problem "installing torch failed"
+    fi
     echo "[3/3] LeRobot 0.6.1, transformers 5.5.4 and the rest (from pypi.org) ..."
     uv pip install --python .venv/bin/python --index-url "$PYPI" \
         "lerobot[smolvla,dataset]==0.6.1" "transformers==5.5.4" -c "$REQ" || problem "installing LeRobot failed"

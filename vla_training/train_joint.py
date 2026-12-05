@@ -37,6 +37,10 @@ One model, one forward pass per frame:
   * validation on held-out episodes at every checkpoint: action loss, belt decision accuracy,
     arm action error, defect recall / false flags
 
+  * --hub-repo <you>/<name>: every checkpoint also goes to a private Hugging Face model repo in
+    the background (vla_training/hub_sync.py), and a start on a fresh server resumes from the
+    Hub's latest checkpoint. Built for servers that can disappear at any time.
+
 Writes <out>/: checkpoints/last, checkpoints/best (lowest validation action loss), final/,
 history.json, report.json. A checkpoint folder holds pretrained_model/ (SmolVLA weights + config
 + pre/post-processors, loadable with SmolVLAPolicy.from_pretrained and make_pre_post_processors)
@@ -255,13 +259,13 @@ def split_episodes(n_episodes, val_every):
     return train, val
 
 
-def load_dataset(root, episodes, cameras):
+def load_dataset(root, episodes, cameras, video_backend="pyav"):
     from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
     chunk = [i / FPS for i in range(CHUNK)]
     delta = {"action": chunk}
     if "recovery" in LeRobotDatasetMetadata("local/conveyor_line", root=root).features:
         delta["recovery"] = chunk                    # per future step: masked when 1 (see strip)
-    ds = LeRobotDataset("local/conveyor_line", root=root, episodes=episodes, video_backend="pyav",
+    ds = LeRobotDataset("local/conveyor_line", root=root, episodes=episodes, video_backend=video_backend,
                         delta_timestamps=delta)
     drop = [k for k in ds.meta.video_keys if k.split(".")[-1] not in cameras]
     return ds, drop
@@ -482,7 +486,7 @@ def free_gpu_cache():
 
 
 def fit_batch_size(policy, pre, head, tap, pick_idx, ds, drop, params, opt, device, limit=None,
-                   candidates=(16, 12, 10, 8, 6, 4, 3, 2)):
+                   candidates=(64, 48, 32, 24, 16, 12, 10, 8, 6, 4, 3, 2), max_bs=None):
     """Largest micro-batch whose forward + backward, plus the AdamW state (two buffers per trained
     weight, allocated at the first optimizer step), stays below 80 % of the GPU's memory.
     `limit`: a micro-batch that already ran out of memory in an earlier run (only smaller ones are tried)."""
@@ -493,6 +497,8 @@ def fit_batch_size(policy, pre, head, tap, pick_idx, ds, drop, params, opt, devi
     opt_bytes = 0 if have_state else sum(2 * q.numel() * q.element_size() for q in params)
     if limit:
         candidates = tuple(c for c in candidates if c < limit) or (2,)
+    if max_bs:                                    # never more than one optimizer step's worth of frames
+        candidates = tuple(c for c in candidates if c <= max_bs) or (2,)
     samples = [ds[i] for i in np.linspace(0, len(ds) - 1, max(candidates)).astype(int)]
     for bs in candidates:
         torch.cuda.empty_cache()
@@ -573,6 +579,13 @@ def main():
     p.add_argument("--workers", type=int, default=6)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--no-resume", action="store_true", help="start again even if a checkpoint exists")
+    p.add_argument("--video-backend", default="pyav", choices=["pyav", "torchcodec"],
+                   help="video decoder for the dataset (torchcodec is faster where its FFmpeg libraries load)")
+    p.add_argument("--hub-repo", default=None, help="private Hugging Face model repo for checkpoints, e.g. you/smolvla-conveyor-joint-v3")
+    p.add_argument("--hub-milestone-every", type=int, default=10000,
+                   help="also keep a model-only snapshot on the Hub every n steps (0 = none)")
+    p.add_argument("--hub-no-squash", action="store_true",
+                   help="keep every uploaded version in the repo history (uses much more Hub storage)")
     p.add_argument("--self-check", action="store_true",
                    help="tiny run of everything: train, checkpoint, resume, validate, save (minutes)")
     args = p.parse_args()
@@ -593,14 +606,23 @@ def main():
     torch.backends.cudnn.allow_tf32 = True
     os.makedirs(args.out, exist_ok=True)
 
+    # ---- Hugging Face Hub: resume from its latest checkpoint, back up every new one ----
+    hub = None
+    if args.hub_repo and not args.self_check:
+        from vla_training.hub_sync import HubSync, restore_latest
+        restore_latest(args.hub_repo, args.out)
+        hub = HubSync(args.hub_repo, os.path.join(args.out, "hub_staging"), squash=not args.hub_no_squash,
+                      log=lambda m: print(m, flush=True))
+        print(f"checkpoints are also backed up to https://huggingface.co/{args.hub_repo} (private)", flush=True)
+
     # ---- data ----
     from lerobot.datasets.lerobot_dataset import LeRobotDatasetMetadata
     meta = LeRobotDatasetMetadata("local/conveyor_line", root=args.dataset)
     train_eps, val_eps = split_episodes(meta.total_episodes, args.val_every_episode)
     if args.self_check:
         train_eps, val_eps = train_eps[:3], val_eps[:1]
-    train_ds, drop = load_dataset(args.dataset, train_eps, args.cameras)
-    val_ds, _ = load_dataset(args.dataset, val_eps, args.cameras)
+    train_ds, drop = load_dataset(args.dataset, train_eps, args.cameras, args.video_backend)
+    val_ds, _ = load_dataset(args.dataset, val_eps, args.cameras, args.video_backend)
     cols = frame_table(train_ds)
     if len(cols["belt"]) != len(train_ds):
         raise SystemExit(f"frame table ({len(cols['belt'])}) and dataset ({len(train_ds)}) differ")
@@ -652,7 +674,8 @@ def main():
     limit_file = os.path.join(args.out, "batch_limit.txt")
     limit = int(open(limit_file).read()) if os.path.exists(limit_file) else None
     if args.batch_size == "auto" or (limit and int(args.batch_size) >= limit):
-        bs = fit_batch_size(policy, pre, head, tap, pick_idx, train_ds, drop, params, opt, device, limit)
+        bs = fit_batch_size(policy, pre, head, tap, pick_idx, train_ds, drop, params, opt, device, limit,
+                            max_bs=args.effective_batch)
     else:
         bs = int(args.batch_size)
     accum = max(1, round(args.effective_batch / bs))
@@ -666,6 +689,37 @@ def main():
 
     def checkpoint(name="last"):
         save_checkpoint(args.out, name, policy, pre, post, head, opt, sched, step, history, args, head_meta, lora)
+
+    log_file = os.path.join(REPO, "joint_training_log.txt")
+
+    def hub_push(new_best=False):
+        """Queue the checkpoint just saved for upload (returns at once)."""
+        if hub is None:
+            return
+        ck = os.path.join(args.out, "checkpoints")
+        vals = [h for h in history if "val" in h]
+        best_rec = min(vals, key=lambda h: h["val"]["action_loss"]) if vals else None
+        state = dict(last_step=step, steps_total=args.steps, best_step=best_rec["step"] if best_rec else None,
+                     best_action_loss=best_rec["val"]["action_loss"] if best_rec else None,
+                     last_validation=vals[-1]["val"] if vals else None,
+                     updated=time.strftime("%Y-%m-%d %H:%M:%S %Z"), args=vars(args))
+        extras = [(os.path.join(args.out, "history.json"), "history.json"), (log_file, "joint_training_log.txt")]
+        hub.push_folder(os.path.join(ck, "last"), "checkpoints/last", f"step {step}: checkpoint", extra_files=extras,
+                        state=state)
+        if new_best and os.path.isdir(os.path.join(ck, "best")):
+            hub.push_folder(os.path.join(ck, "best"), "checkpoints/best",
+                            f"step {step}: best (validation action loss {best:.4f})", ignore=("training_state.pt",))
+        if args.hub_milestone_every and step % args.hub_milestone_every == 0:
+            hub.push_folder(os.path.join(ck, "last"), f"milestones/step_{step:06d}", f"step {step}: milestone",
+                            ignore=("training_state.pt",))
+
+    def hub_wait(what, timeout):
+        if hub is None:
+            return
+        print(f"waiting for the Hub upload of {what} ({hub.pending()} queued) ...", flush=True)
+        ok = hub.wait(timeout)
+        print(f"  Hub: {'everything uploaded' if ok and not hub.failed else 'NOT complete'}"
+              f"{'; failed: ' + '; '.join(hub.failed) if hub.failed else ''}", flush=True)
 
     stop = {"now": False}
 
@@ -745,11 +799,14 @@ def main():
                   f"{v['arm_l1_first10']:.4f}; defects caught {d['defect_recall']} at {d['good_false_flags']} "
                   f"false flags", flush=True)
             checkpoint("last")
+            new_best = False
             if v["action_loss"] < best and not args.self_check:     # self-check: one checkpoint is enough
                 best = v["action_loss"]
                 checkpoint("best")
+                new_best = True
             with open(os.path.join(args.out, "history.json"), "w") as f:
                 json.dump(history, f, indent=1)
+            hub_push(new_best)
             if args.self_check and step == args.save_every:
                 # resume test: reload the checkpoint just written into the live model
                 s2, _ = load_checkpoint(os.path.join(args.out, "checkpoints", "last"), policy, head, opt, sched, device,
@@ -761,6 +818,8 @@ def main():
         checkpoint("last")
         with open(os.path.join(args.out, "history.json"), "w") as f:
             json.dump(history, f, indent=1)
+        hub_push()
+        hub_wait("the stop checkpoint", 1800)
         print(f"stopped at step {step}; run again to continue from there.")
         sys.exit(130)
 
@@ -777,6 +836,15 @@ def main():
     with open(os.path.join(args.out, "report.json"), "w") as f:
         json.dump(report, f, indent=1)
     v = best_rec["val"]
+    if hub is not None:
+        hub.push_folder(final, "final", f"final: step {step}, best step {best_rec['step']}",
+                        extra_files=[(os.path.join(args.out, "report.json"), "report.json"),
+                                     (os.path.join(args.out, "history.json"), "history.json"),
+                                     (log_file, "joint_training_log.txt")],
+                        state=dict(last_step=step, steps_total=args.steps, best_step=best_rec["step"],
+                                   best_action_loss=best_rec["val"]["action_loss"], finished=True,
+                                   updated=time.strftime("%Y-%m-%d %H:%M:%S %Z"), args=vars(args)))
+        hub_wait("the final model", 3 * 3600)
     print(f"\nDONE: {step} steps. Best checkpoint: step {best_rec['step']} -> {final}")
     print(f"  validation: action loss {v['action_loss']:.4f}, belt decision right {v['belt_accuracy']:.3f}, "
           f"defects caught {v['defect']['defect_recall']} at {v['defect']['good_false_flags']} good false flags")

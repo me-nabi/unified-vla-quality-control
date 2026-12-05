@@ -91,6 +91,8 @@ Per defect type on the test set, the share of defective bottles caught: crack 10
 | [`vla_training/eval_joint.py`](vla_training/eval_joint.py) | Live test: the model runs the line alone on 50 new scenes (or `--teacher`) |
 | [`tools/make_joint_package.py`](tools/make_joint_package.py) | Packs code, dataset and eye-test weights into one zip for a training computer |
 | [`tools/setup_line_env.sh`](tools/setup_line_env.sh) | One environment for all of it (Python 3.12, torch 2.11, lerobot 0.6.1, MuJoCo, robosuite) |
+| [`vla_training/hub_sync.py`](vla_training/hub_sync.py) | Hugging Face Hub: dataset in, every checkpoint out, resume on any server. Guide: [docs/CLOUD_TRAINING.md](docs/CLOUD_TRAINING.md) |
+| [docs/DATASET_ANALYSIS.md](docs/DATASET_ANALYSIS.md) | What the v3 dataset covers, its measured gaps, and the data plan |
 
 ---
 
