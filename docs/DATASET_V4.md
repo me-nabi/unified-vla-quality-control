@@ -109,9 +109,10 @@ The laptop needs about 11 h to convert the v4 recordings, because the AV1 video 
 # 2. server, in ~/vla-defect-rejection (git pull first): download and check every file's size
 .venv/bin/python -m vla_training.hub_sync pull-recordings --repo me-nabi/conveyor-v4-recordings
 
-# 3. server: convert the 5 modes in parallel, then merge with conveyor_v3 -> lerobot_data/conveyor_v4
+# 3. server: convert the 5 modes in parallel, merge with conveyor_v3 -> lerobot_data/conveyor_v4,
+#    then back it up to the private dataset repo me-nabi/conveyor-v4-data (a new server: run_joint_training --hub-data me-nabi/conveyor-v4-data)
 #    (tested on the laptop with --test: 2 runs per mode, merged and loaded; a stopped run resumes: finished modes are kept); progress per mode in lerobot_data/v4_parts/<mode>.log
-setsid nohup .venv/bin/python -m data_collection.build_v4 > build_v4.log 2>&1 &
+setsid nohup .venv/bin/python -m data_collection.build_v4 --hub-repo me-nabi/conveyor-v4-data > build_v4.log 2>&1 &
 tail -f build_v4.log
 
 # 4. server: train v4 (own output folder training_output/joint_v4, own model repo)

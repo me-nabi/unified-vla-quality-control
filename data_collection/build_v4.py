@@ -3,6 +3,7 @@
     python -m vla_training.hub_sync pull-recordings --repo <you>/conveyor-v4-recordings
     python -m data_collection.build_v4                 # convert the 5 modes in parallel, then merge
     python -m data_collection.build_v4 --merge-only    # parts already converted
+    python -m data_collection.build_v4 --hub-repo <you>/conveyor-v4-data   # and back up conveyor_v4 to the Hub
 
 1. converts each mode (recordings/v4_<mode>) with convert_line_v3 into lerobot_data/v4_parts/<mode>,
    all at once (the AV1 video encoding is the slow part and uses many cores). A part that is already
@@ -10,6 +11,9 @@
 2. checks each part: episode count = recorded episodes
 3. merges conveyor_v3 + the 5 parts with LeRobot's aggregate_datasets into lerobot_data/conveyor_v4
    and writes lerobot_data/conveyor_v4_manifest.json (what run_joint_training checks)
+4. with --hub-repo: uploads conveyor_v4 (+ manifest, eye-test weights) to that private dataset repo
+   (resumable). To upload again without rebuilding:
+   python -m vla_training.hub_sync push-data --repo <you>/conveyor-v4-data --dataset conveyor_v4
 
 Logs: lerobot_data/v4_parts/<mode>.log
 """
@@ -118,6 +122,7 @@ def merge():
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--merge-only", action="store_true")
+    p.add_argument("--hub-repo", default=None, help="back up conveyor_v4 to this private HF dataset repo at the end")
     p.add_argument("--test", action="store_true", help="2 episodes per mode into v4_parts_test / conveyor_v4_test")
     args = p.parse_args()
     if args.test:
@@ -128,7 +133,14 @@ def main():
         convert_all()
     check_parts()
     merge()
-    print(f"=== conveyor_v4 ready in {(time.time() - t0) / 60:.0f} min ===")
+    print(f"=== conveyor_v4 ready in {(time.time() - t0) / 60:.0f} min ===", flush=True)
+    if args.hub_repo and not args.test:
+        print(f"backing up conveyor_v4 to the Hub ({args.hub_repo}); training can start now, in parallel ...", flush=True)
+        code = subprocess.call([sys.executable, "-m", "vla_training.hub_sync", "push-data", "--repo", args.hub_repo,
+                                "--dataset", "conveyor_v4"], cwd=REPO)
+        print("=== backup done ===" if code == 0 else
+              f"backup stopped (exit {code}); run again: python -m vla_training.hub_sync push-data "
+              f"--repo {args.hub_repo} --dataset conveyor_v4")
 
 
 if __name__ == "__main__":

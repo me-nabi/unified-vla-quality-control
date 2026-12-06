@@ -14,6 +14,9 @@ Commands (HF_TOKEN in the environment, a token with WRITE access):
     python -m vla_training.hub_sync push-data --repo <you>/conveyor-v3-data
     # on each new server, after cloning the code
     python -m vla_training.hub_sync pull-data --repo <you>/conveyor-v3-data
+    # the merged v4 dataset (data_collection/build_v4.py --hub-repo does the push itself)
+    python -m vla_training.hub_sync push-data --repo <you>/conveyor-v4-data --dataset conveyor_v4
+    python -m vla_training.hub_sync pull-data --repo <you>/conveyor-v4-data --dataset conveyor_v4
     # see what the model repo holds
     python -m vla_training.hub_sync status --repo <you>/smolvla-conveyor-joint-v3
     # fetch a model (e.g. to run eval_joint on your computer)
@@ -49,7 +52,14 @@ import time
 import traceback
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_PATTERNS = ["lerobot_data/**", "training_output/eyes/finetuned/**"]
+EYES_PATTERN = "training_output/eyes/finetuned/**"
+
+
+def data_patterns(dataset):
+    """A LeRobot dataset folder under lerobot_data/, its manifest and the eye-test weights."""
+    manifest = "dataset_manifest.json" if dataset == "conveyor_v3" else f"{dataset}_manifest.json"
+    return [f"lerobot_data/{dataset}/**", f"lerobot_data/{manifest}", EYES_PATTERN], \
+        os.path.join(REPO_ROOT, "lerobot_data", manifest)
 MODEL_ONLY_IGNORE = ["training_state.pt"]
 RECORDING_PATTERNS = ["recordings/v4_*/episodes/**", "recordings/v4_manifest.json"]
 RECORDING_MANIFEST = os.path.join(REPO_ROOT, "recordings", "v4_manifest.json")
@@ -267,11 +277,13 @@ def restore_latest(repo_id, out, log=print):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("push-data", help="upload lerobot_data/ and the eye-test weights to a private dataset repo")
+    a = sub.add_parser("push-data", help="upload a LeRobot dataset and the eye-test weights to a private dataset repo")
     a.add_argument("--repo", required=True)
+    a.add_argument("--dataset", default="conveyor_v3", help="folder under lerobot_data/ (conveyor_v3, conveyor_v4)")
     a.add_argument("--workers", type=int, default=4)
     a = sub.add_parser("pull-data", help="download them into this folder (on a server)")
     a.add_argument("--repo", required=True)
+    a.add_argument("--dataset", default="conveyor_v3")
     a = sub.add_parser("push-recordings", help="upload the raw v4 recordings to a private dataset repo")
     a.add_argument("--repo", required=True)
     a.add_argument("--workers", type=int, default=4)
@@ -289,18 +301,22 @@ def main():
         print("note: HF_TOKEN is not set; using the token saved by `hf auth login`, if any")
     api = _api()
     if args.cmd == "push-data":
+        patterns, manifest = data_patterns(args.dataset)
+        if not os.path.exists(manifest):
+            sys.exit(f"{manifest} is missing: is lerobot_data/{args.dataset} complete?")
         api.create_repo(args.repo, repo_type="dataset", private=True, exist_ok=True)
-        print(f"uploading {DATA_PATTERNS} from {REPO_ROOT} to the private dataset repo {args.repo} "
+        print(f"uploading {patterns} from {REPO_ROOT} to the private dataset repo {args.repo} "
               "(resumable: run the same command again after an interruption) ...")
         api.upload_large_folder(repo_id=args.repo, folder_path=REPO_ROOT, repo_type="dataset",
-                                allow_patterns=DATA_PATTERNS, num_workers=args.workers)
+                                allow_patterns=patterns, num_workers=args.workers)
         print("done")
     elif args.cmd == "pull-data":
         from huggingface_hub import snapshot_download
         print(f"downloading {args.repo} into {REPO_ROOT} ...")
-        snapshot_download(args.repo, repo_type="dataset", local_dir=REPO_ROOT, allow_patterns=DATA_PATTERNS,
+        patterns, manifest = data_patterns(args.dataset)
+        snapshot_download(args.repo, repo_type="dataset", local_dir=REPO_ROOT, allow_patterns=patterns,
                           max_workers=16, token=os.environ.get("HF_TOKEN") or None)
-        man = json.load(open(os.path.join(REPO_ROOT, "lerobot_data", "dataset_manifest.json")))
+        man = json.load(open(manifest))
         bad = [f for f, s in man["files"].items()
                if not os.path.exists(os.path.join(REPO_ROOT, f)) or os.path.getsize(os.path.join(REPO_ROOT, f)) != s]
         print(f"{man['episodes']} episodes, {len(man['files'])} files, "

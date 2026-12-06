@@ -247,12 +247,15 @@ def line_clear(env, names):
 
 def run_model_scene(env, model, seed, args, video=None):
     np.random.seed(seed)
+    import torch
+    torch.manual_seed(seed * 1000 + args.noise_seed)     # SmolVLA samples its plans from noise: repeatable per scene
     obs = env.reset()
     env.belt_active = True
     track = SceneTracker(env)
     planner, grip = Planner(args.replan, args.ensemble), Gripper(args.gripper_commit)
     det = dict(defect=0, defect_flagged=0, type_right=0, good=0, good_flagged=0, none=0, none_flagged=0)
     step, settle, annotation = 0, None, "none"
+    trace = []
     while step < MAX_STEPS:
         if planner.need(step):
             images = {c: L.render(env, c) for c in model.cameras}
@@ -276,12 +279,22 @@ def run_model_scene(env, model, seed, args, video=None):
             else:
                 det["none"] += 1
                 det["none_flagged"] += flagged
-            if video is not None:
-                frame = L.render(env, "agentview")
-                video.append((frame, images.get("wrist"), images.get("pick_front"), annotation, step))
+            seen = (annotation, float(probs[max(model.defect_idx, key=lambda k: probs[k])])) if flagged else None
         a = planner.action(step)
         belt_on = bool(a[7] > 0.5)
         g = grip(float(a[6]))
+        if video is not None:
+            q = obs["robot0_gripper_qpos"]
+            trace.append(dict(step=step, grip_raw=round(float(a[6]), 3), grip=g, belt_raw=round(float(a[7]), 3),
+                              eef=[round(float(x), 4) for x in obs["robot0_eef_pos"]],
+                              opening=round(float(abs(q[0]) + abs(q[1])), 4)))
+        if video is not None and step % args.video_every == 0:
+            names, pos, _ = L.bottle_state(env)
+            truth = L.defect_label(pos, [env.bottle_defects[n] for n in names])
+            big = env.sim.render(camera_name=L.CAMERAS["agentview"][0], width=VIDEO_SIZE, height=VIDEO_SIZE)[::-1]
+            cams = {"overview": np.ascontiguousarray(big), "wrist": L.render(env, "wrist")}
+            video.append(dict(cams=cams, step=step, belt=belt_on, grip=g, grip_raw=float(a[6]), seen=seen,
+                              truth=L.CLASSES[truth]))
         env.belt_active = belt_on
         track.update(env, obs, step, belt_on, g)
         obs, _, _, _ = env.step(np.concatenate([a[:6], [g]]))
@@ -294,6 +307,8 @@ def run_model_scene(env, model, seed, args, video=None):
             settle = SETTLE_STEPS
     res = track.score(env, timed_out=step >= MAX_STEPS)
     res.update(seed=seed, steps=step, detection=det)
+    if video is not None:
+        res["trace"] = trace
     return res
 
 
@@ -311,16 +326,35 @@ def run_teacher_scene(env, seed):
                 picks=meta["picks"])
 
 
-def write_video(path, frames):
+VIDEO_SIZE = 720        # the overview camera, rendered at full video size (the model sees it at 256)
+
+
+def write_video(path, frames, fps, title=""):
+    """The overview camera full size, the wrist camera small in the top-right corner, and a status bar."""
     import cv2
     import imageio
-    w = imageio.get_writer(path, fps=2, codec="libx264", quality=None, pixelformat="yuv420p", macro_block_size=16,
-                           ffmpeg_params=["-crf", "23"])
-    for agent, wrist, front, note, step in frames:
-        tiles = [cv2.resize(x, (256, 256)) for x in (agent, wrist, front) if x is not None]
-        img = np.ascontiguousarray(np.hstack(tiles))
-        cv2.putText(img, f"step {step}  sees: {note}", (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 0), 1)
-        w.append_data(img)
+    S, PIP, BAR = VIDEO_SIZE, 240, 70
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    w = imageio.get_writer(path, fps=fps, codec="libx264", quality=None, pixelformat="yuv420p", macro_block_size=16,
+                           ffmpeg_params=["-crf", "20"])
+    for f in frames:
+        img = f["cams"]["overview"].copy()
+        pip = cv2.resize(f["cams"]["wrist"], (PIP, PIP), interpolation=cv2.INTER_AREA)
+        x0 = S - PIP - 10
+        img[10:10 + PIP, x0:x0 + PIP] = pip
+        cv2.rectangle(img, (x0 - 2, 8), (x0 + PIP + 1, 11 + PIP), (255, 255, 255), 2)
+        cv2.putText(img, "wrist", (x0 + 6, 28), font, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+        bar = np.full((BAR, S, 3), 25, np.uint8)
+        belt = ("BELT RUNNING", (90, 220, 90)) if f["belt"] else ("BELT STOPPED", (80, 160, 255))
+        grip = f"gripper {'CLOSE' if f['grip'] > 0 else 'open'} ({f['grip_raw']:+.2f})"
+        cv2.putText(bar, f"{title}  t {f['step'] / L.FPS:5.1f} s", (10, 24), font, 0.55, (230, 230, 230), 1, cv2.LINE_AA)
+        cv2.putText(bar, belt[0], (330, 24), font, 0.55, belt[1], 2, cv2.LINE_AA)
+        cv2.putText(bar, grip, (500, 24), font, 0.55, (230, 230, 230), 1, cv2.LINE_AA)
+        seen = f"DEFECT {f['seen'][0]} ({f['seen'][1]:.2f})" if f["seen"] else "no defect"
+        cv2.putText(bar, f"model sees: {seen}", (10, 54), font, 0.55,
+                    (80, 80, 255) if f["seen"] else (230, 230, 230), 1, cv2.LINE_AA)
+        cv2.putText(bar, f"at pick area: {f['truth']}", (400, 54), font, 0.55, (230, 230, 230), 1, cv2.LINE_AA)
+        w.append_data(np.vstack([img, bar]))
     w.close()
 
 
@@ -364,7 +398,10 @@ def main():
     p.add_argument("--ensemble", action="store_true", help="average the overlapping plans (temporal ensembling)")
     p.add_argument("--gripper-commit", type=float, nargs=2, default=None, metavar=("CLOSE", "OPEN"),
                    help="close above CLOSE, open below OPEN, else keep (e.g. 0.3 -0.5); default: the sign")
-    p.add_argument("--video", type=int, default=0, help="save the first n scenes as videos")
+    p.add_argument("--video", type=int, default=0, help="save the first n scenes as videos (all 4 cameras)")
+    p.add_argument("--video-every", type=int, default=2, help="a video frame every n steps (2 = real time at 10 fps)")
+    p.add_argument("--seeds", type=int, nargs="+", default=None, help="these scene seeds instead of --scenes")
+    p.add_argument("--noise-seed", type=int, default=0, help="another draw of the model's sampling noise, same scenes")
     p.add_argument("--out", default=None)
     args = p.parse_args()
 
@@ -381,8 +418,8 @@ def main():
     env = L.make_env(defect_count_probs=L.EVAL_DEFECT_PROBS, use_camera_obs=args.teacher,
                      cameras=list(L.CAMERAS))
     scenes, t0 = [], time.time()
-    for k in range(args.scenes):
-        seed = args.seed_base + k
+    seeds = args.seeds or [args.seed_base + k for k in range(args.scenes)]
+    for k, seed in enumerate(seeds):
         t = time.time()
         if args.teacher:
             res = run_teacher_scene(env, seed)
@@ -390,7 +427,8 @@ def main():
             frames = [] if k < args.video else None
             res = run_model_scene(env, model, seed, args, frames)
             if frames:
-                write_video(os.path.join(out, f"scene_{seed}.mp4"), frames)
+                write_video(os.path.join(out, f"scene_{seed}.mp4"), frames, L.FPS / args.video_every,
+                            title=f"scene {seed}: {'RIGHT' if res['success'] else 'failed (' + str(res['cause']) + ')'}")
         scenes.append(res)
         print(f"seed {seed}: {'RIGHT' if res['success'] else 'failed (' + str(res['cause']) + ')'}  "
               f"defects {res['defective_rejected']}/{res['defective']} rejected, good rejected {res['good_rejected']}, "

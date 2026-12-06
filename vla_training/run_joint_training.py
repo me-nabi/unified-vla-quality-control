@@ -234,8 +234,8 @@ def main():
     check_disk(NEED_GB if not os.path.exists(os.path.join(OUT, "checkpoints", "last")) else 6)
     if args.hub_data:
         print(f"  dataset from the Hub ({args.hub_data}) ...", flush=True)
-        if subprocess.call([sys.executable, "-m", "vla_training.hub_sync", "pull-data", "--repo", args.hub_data],
-                           cwd=ROOT) != 0:
+        if subprocess.call([sys.executable, "-m", "vla_training.hub_sync", "pull-data", "--repo", args.hub_data,
+                            "--dataset", os.path.basename(os.path.normpath(DATASET))], cwd=ROOT) != 0:
             fail(f"could not download the dataset from {args.hub_data} (HF_TOKEN set? run again to resume)")
     check_data()
 
