@@ -6,6 +6,9 @@
     python -m vla_training.run_joint_training --skip-check
     # on a cloud server: data from the Hub, every checkpoint backed up to the Hub, resume from it
     python -m vla_training.run_joint_training --hub-data <you>/conveyor-v3-data --hub-repo <you>/smolvla-conveyor-joint-v3
+    # v4: the merged dataset (data_collection/build_v4.py), its own output folder and model repo
+    python -m vla_training.run_joint_training --dataset lerobot_data/conveyor_v4 --name joint_v4 \
+        --hub-repo <you>/smolvla-conveyor-joint-v4 --steps 80000
 
 1. checks before anything heavy, each with a clear message:
      Python 3.12, every package at the exact version in requirements_joint.txt (torch 2.11.0
@@ -18,7 +21,7 @@
 4. runs the training (vla_training/train_joint.py) with a log in joint_training_log.txt.
    Stopped (Ctrl+C, power cut, crash)? Start it again: it continues from the last checkpoint.
 At the end it packs everything to keep into ONE file to copy back:
-    joint_v3_training_results.zip
+    <name>_training_results.zip   (joint_v3_training_results.zip by default)
 """
 import argparse
 import json
@@ -96,8 +99,16 @@ def check_disk(need_gb):
              "Free some space or move this folder to a bigger disk.")
 
 
+def dataset_manifest(dataset):
+    """lerobot_data/dataset_manifest.json for conveyor_v3, <name>_manifest.json next to any other
+    dataset (written by convert_line_v3 / build_v4)."""
+    name = os.path.basename(os.path.normpath(dataset))
+    return os.path.join(os.path.dirname(os.path.normpath(dataset)),
+                        "dataset_manifest.json" if name == "conveyor_v3" else f"{name}_manifest.json")
+
+
 def check_data():
-    manifest = os.path.join(ROOT, "lerobot_data", "dataset_manifest.json")
+    manifest = dataset_manifest(DATASET)
     if not os.path.exists(manifest):
         fail(f"{manifest} is missing. Extract the whole zip again.")
     with open(manifest) as f:
@@ -177,18 +188,19 @@ def run_retrying(cmd, env, tries=4, crash_restarts=3):
 
 def pack_results():
     import zipfile
-    path = os.path.join(ROOT, "joint_v3_training_results.zip")
+    name = os.path.basename(OUT)
+    path = os.path.join(ROOT, f"{name}_training_results.zip")
     final = os.path.join(OUT, "final")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
         for folder, _, files in os.walk(final):
             for fn in files:
                 full = os.path.join(folder, fn)
-                z.write(full, os.path.join("joint_v3", "final", os.path.relpath(full, final)))
+                z.write(full, os.path.join(name, "final", os.path.relpath(full, final)))
         for fn in ("report.json", "history.json"):
             if os.path.exists(os.path.join(OUT, fn)):
-                z.write(os.path.join(OUT, fn), f"joint_v3/{fn}")
+                z.write(os.path.join(OUT, fn), f"{name}/{fn}")
         if os.path.exists(LOG):
-            z.write(LOG, "joint_v3/joint_training_log.txt")
+            z.write(LOG, f"{name}/joint_training_log.txt")
     print(f"packed {path} ({os.path.getsize(path) / 2**30:.2f} GB)")
     return path
 
@@ -203,10 +215,19 @@ def main():
     p.add_argument("--no-resume", action="store_true", help="start the training again from the beginning")
     p.add_argument("--hub-data", default=None, help="private HF dataset repo to download the dataset and eye-test "
                    "weights from first (vla_training/hub_sync.py push-data made it); already complete files are skipped")
+    p.add_argument("--dataset", default=None, help="LeRobot dataset folder (default lerobot_data/conveyor_v3)")
+    p.add_argument("--name", default="joint_v3", help="run name: output folder training_output/<name> and "
+                   "<name>_training_results.zip. Use a new name for a new dataset, or it resumes the old run")
     args, extra = p.parse_known_args()                       # anything else goes to train_joint.py
+    global DATASET, OUT
+    if args.dataset:
+        DATASET = os.path.abspath(os.path.join(ROOT, args.dataset))
+    OUT = os.path.join(ROOT, "training_output", args.name)
+    extra = ["--dataset", DATASET, "--out", OUT] + extra
 
     print("=== SmolVLA joint training (belt + defects + pick/place) ===")
     print(f"folder: {ROOT}")
+    print(f"dataset: {DATASET}\noutput: {OUT}")
     print("checking:")
     check_python_and_packages()
     check_gpu()

@@ -90,19 +90,41 @@ grep -c KEPT recordings/v4_record.log; grep -c deleted recordings/v4_record.log
 # final check before converting (re-checks every saved episode, deletes failures; then re-run the recorder to refill)
 .venv/bin/python -m data_collection.validate_v4 recordings/v4_hard recordings/v4_nearmiss recordings/v4_corrected recordings/v4_crowded recordings/v4_layout --delete
 
-# convert the v4 recordings (about 6-8 h on the laptop), then merge with conveyor_v3 into conveyor_v4
+# convert on the laptop instead (about 11 h with 8 threads; the server route below is faster)
 .venv/bin/python -m data_collection.convert_line_v3 --sources v4_hard v4_nearmiss v4_corrected v4_crowded v4_layout \
       --out lerobot_data/conveyor_v4_add
-.venv/bin/python -c "
-from pathlib import Path; from lerobot.datasets.aggregate import aggregate_datasets
-aggregate_datasets(['local/v3', 'local/v4_add'], 'local/conveyor_line',
-                   roots=[Path('lerobot_data/conveyor_v3'), Path('lerobot_data/conveyor_v4_add')],
-                   aggr_root=Path('lerobot_data/conveyor_v4'))"
 ```
 
 **Why convert and merge:** the v3 *recordings* (`line_v3`, `pick_v3`) were lost on 2026-12-01; only the converted `lerobot_data/conveyor_v3` exists. So v4 is converted on its own and merged with conveyor_v3 by LeRobot's `aggregate_datasets` (tested 2026-12-06: the merged dataset loads, and its features are identical to conveyor_v3's: 4 cameras at 256/512/512/512 px, state 12, action 8, defect_label, phase, recovery, source_seed).
 
+## Convert, merge and train on the H200 server
+
+The laptop needs about 11 h to convert the v4 recordings, because the AV1 video encoding saturates its 8 threads. The server has many more cores, and conveyor_v3 is already there for the merge.
+
+```bash
+# 1. laptop: upload the raw recordings (5.5 GB) to a private dataset repo (resumable)
+.venv/bin/hf auth login                    # once; paste the WRITE token at the prompt
+.venv/bin/python -m vla_training.hub_sync push-recordings --repo me-nabi/conveyor-v4-recordings
+
+# 2. server, in ~/vla-defect-rejection (git pull first): download and check every file's size
+.venv/bin/python -m vla_training.hub_sync pull-recordings --repo me-nabi/conveyor-v4-recordings
+
+# 3. server: convert the 5 modes in parallel, then merge with conveyor_v3 -> lerobot_data/conveyor_v4
+#    (tested on the laptop with --test: 2 runs per mode, merged and loaded; a stopped run resumes: finished modes are kept); progress per mode in lerobot_data/v4_parts/<mode>.log
+setsid nohup .venv/bin/python -m data_collection.build_v4 > build_v4.log 2>&1 &
+tail -f build_v4.log
+
+# 4. server: train v4 (own output folder training_output/joint_v4, own model repo)
+setsid nohup .venv/bin/python -m vla_training.run_joint_training --dataset lerobot_data/conveyor_v4 --name joint_v4 \
+      --hub-repo me-nabi/smolvla-conveyor-joint-v4 --steps 80000 > train_v4.out 2>&1 &
+tail -f joint_training_log.txt
+```
+
+Disk on the server: about 45 GB free. The raw recordings take 5.5 GB, the converted parts about 13 GB (measured: 3-12 MB per run), and conveyor_v4 about 24 GB (conveyor_v3's 11 GB + the parts). After the merge, `recordings/v4_*` and `lerobot_data/v4_parts` can be deleted.
+
+`--name joint_v4` matters: without it the launcher uses `training_output/joint_v3`, finds v3's finished checkpoint and stops at once.
+
 **Training on it:**
-- point train_joint at `lerobot_data/conveyor_v4`
+- `--dataset lerobot_data/conveyor_v4 --name joint_v4` (see above)
 - use a new model repo (`-joint-v4`) and about 80k steps (2 passes over the larger data)
 - its validation split (every 20th episode) then holds episodes from both v3 and v4
