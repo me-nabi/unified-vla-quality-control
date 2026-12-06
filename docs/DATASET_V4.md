@@ -129,3 +129,21 @@ Disk on the server: about 45 GB free. The raw recordings take 5.5 GB, the conver
 - `--dataset lerobot_data/conveyor_v4 --name joint_v4` (see above)
 - use a new model repo (`-joint-v4`) and about 80k steps (2 passes over the larger data)
 - its validation split (every 20th episode) then holds episodes from both v3 and v4
+
+## Baseline: v3 live test (2026-12-06, laptop, RTX 3050)
+
+`eval_joint --model training_output/hub/final --scenes 200` (the Hub's `final`, best step 36000), seeds 300000-300199, replan 10, no ensembling. Results in `training_output/hub/eval_replan10/results.json`; the teacher's in `training_output/hub/eval_teacher_200/results.json`.
+
+| | v3 model | teacher | first model (v1, seeds 300000-300049) |
+|---|---|---|---|
+| Scenes fully right | **143/200 (72 %)** | 199/200 | 17/50 (34 %) |
+| Same 50 scenes as v1 | **36/50** | | 17/50 |
+| 0 / 1 / 2 defects | 20/20, 70/86, 53/94 | 20/20, 86/86, 93/94 | 5/7, 9/20, 3/23 |
+| Defective bottles rejected | 203/274 (74 %) | 273/274 | 26/66 |
+| Good bottles rejected | 4/726 | 0/726 | 2/184 |
+| Defect frames recognised live | 95.5 % (3.1 % of good frames flagged), type right 92.7 % | | 98 % |
+| Grasp attempts holding a bottle 1 s later | 775/2177 (36 %), median hand error 4.7 cm | | |
+
+Failed scenes by cause (one each): defect rode past after the belt restarted 17, dropped (lifted, not in the box) 15, could not grasp 13, belt never stopped 10, good bottle in the box 2. 39 scenes show the gripper re-closing 5+ times on a bottle it already holds (release hesitation, seen over the box in scene 300000). The model samples its plans from noise, so one scene can end differently run to run (scene 300000: 4 of 6 runs right); `eval_joint` now seeds the noise per scene (`--noise-seed`).
+
+v4 targets: 2-defect scenes (53/94), the grasp (36 % of attempts hold), the restart after a miss (`pass`).

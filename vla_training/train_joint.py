@@ -759,8 +759,11 @@ def main():
                 loader_restarts += 1
                 if loader_restarts > 20:
                     raise
-                print(f"  data loading failed at step {step} ({type(e).__name__}: {str(e).splitlines()[0][:120]}); "
-                      f"restarting the data workers ({loader_restarts}/20)", flush=True)
+                lines = [l.strip() for l in str(e).splitlines() if l.strip()]
+                cause = lines[-1][:200] if len(lines) > 1 else ""     # the worker's own error, the useful part
+                print(f"  data loading failed at step {step} ({type(e).__name__}: {lines[0][:120] if lines else ''}"
+                      f"{' -> ' + cause if cause else ''}); restarting the data workers ({loader_restarts}/20)",
+                      flush=True)
                 del it, dl
                 free_gpu_cache()
                 time.sleep(5)
