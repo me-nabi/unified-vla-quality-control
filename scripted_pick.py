@@ -31,6 +31,18 @@ inference scripts behave exactly as before):
     deliberately mis-aimed grasp, so the recording shows the miss, the lift and the retry on
     the true target. The fingers close on nothing, the lift's grip check fails and attempt 2
     goes to the real bottle. `planned_misses` says how many attempts were planned to fail.
+
+Teacher options added for the v4 recordings (all off by default):
+  * miss_high: on the first attempt the fingers close this far (m) above the bottle top, on
+    nothing; the retry grasps at the normal height.
+  * slip: dict(after_dz, steps): on the first attempt the grasp is correct, but once the hand
+    has lifted `after_dz` the fingers open for `steps` steps and the bottle drops back onto the
+    belt (a slip). The opening frames are the deliberate error (`deliberate_error`).
+  * reaim_on_stall: a descent blocked well above the grasp height (a finger landed on the
+    bottle) does not close the gripper there: the hand rises, re-aims on the bottle (retarget)
+    and descends again. Counts as a failed attempt.
+  * early_empty_check: during the lift the grip is checked from the 4th step on; empty
+    fingers go straight back to the approach instead of lifting all the way first.
 """
 import numpy as np
 import robosuite.utils.transform_utils as T
@@ -50,6 +62,7 @@ MIN_GRASP_DZ = 0.05     # never aim the gripper lower than this above the belt. 
                         # on the glass lip during the descent and the grasp closes there.
 RELEASE_GAP = 0.016 # release with the bottle's base this far above the bin base, so it lands upright
 GRIP_HOLDING = 0.006    # finger opening (m) above which the gripper is holding something
+FINGERS_OPEN = 0.07     # (v4 teacher) fully open: only then start a descent
 
 # Pick a defect once it reaches this stretch of belt (world x). The arm is mounted at
 # x = -0.66, and further out than x ~ 0.08 a low grasp straightens the elbow to its joint
@@ -118,11 +131,20 @@ class ScriptedPicker:
     bin_xy, bin_z: where the reject box stands (cell calibration)."""
 
     def __init__(self, target, bin_xy, bin_z, slot=0, log=print, smooth=False, miss_offset=None, slot_jitter=(0.0, 0.0),
-                 bottle_radius=None, held_offset=None, slots=None, retarget=None):
+                 bottle_radius=None, held_offset=None, slots=None, retarget=None, miss_high=None, slip=None,
+                 reaim_on_stall=False, early_empty_check=False):
         self.target = target["label"]
         self.true_xy = np.asarray(target["xy"], float)
         self.miss_offset = None if miss_offset is None else np.asarray(miss_offset, float)
-        self.planned_misses = 0 if self.miss_offset is None else 1
+        self.miss_high = None if miss_high is None else float(miss_high)
+        self.slip = None if slip is None else dict(slip)
+        self.planned_misses = int(self.miss_offset is not None or self.miss_high is not None or self.slip is not None)
+        self.reaim_on_stall = bool(reaim_on_stall)
+        self.early_empty_check = bool(early_empty_check)
+        self._reaim = False          # the current "lift" is a re-aim after a blocked descent (gripper open)
+        self._slip_left = None       # steps of the deliberate opening still to run (None: not started)
+        self._slip_z0 = None
+        self._prev_opening = None
         self.max_attempts = MAX_ATTEMPTS + self.planned_misses
         self.xy = self.true_xy + (self.miss_offset if self.miss_offset is not None else 0.0)
         self.smooth = bool(smooth)
@@ -130,6 +152,9 @@ class ScriptedPicker:
         self.top_z = float(target["top_z"])
         height = self.top_z - BELT_Z
         self.grasp_z = BELT_Z + max(GRASP_FRACTION * height, MIN_GRASP_DZ)
+        self.true_grasp_z = self.grasp_z
+        if self.miss_high is not None:
+            self.grasp_z = self.top_z + self.miss_high
         self.approach_z = max(BELT_Z + APPROACH_DZ, self.top_z + 0.05)
         self.bin_xy, self.bin_z = np.asarray(bin_xy, float), float(bin_z)
         slots = BIN_SLOTS if slots is None else slots
@@ -167,6 +192,21 @@ class ScriptedPicker:
         return self.attempt <= self.planned_misses and self.phase in ("approach", "descend", "grasp")
 
     @property
+    def deliberate_error(self):
+        """True on the frames whose action is a planned mistake (left out of the action loss):
+        the mis-aimed first attempt, or the deliberate opening of a slip."""
+        if self.slip is not None:
+            return self._slip_left is not None and self._slip_left > 0 and self.phase == "lift"
+        return self.missing_on_purpose
+
+    @property
+    def recovering(self):
+        """True once the planned mistake has happened (the rest of the pick is the recovery)."""
+        if self.slip is not None:
+            return self._slip_left is not None and self._slip_left <= 0
+        return self.planned_misses > 0 and not self.missing_on_purpose
+
+    @property
     def unplanned_failures(self):
         """Grasp attempts that failed although they aimed at the true target."""
         failed = self.attempt - 1 + (0 if self.succeeded or self.phase != "done" else 1)
@@ -196,6 +236,14 @@ class ScriptedPicker:
         q = obs["robot0_gripper_qpos"]
         return float(abs(q[0]) + abs(q[1]))
 
+    def _retarget_true(self):
+        """Retries aim at the true target (where the bottle is now, with retarget), at the
+        normal grasp height."""
+        if self.retarget is not None:
+            self.true_xy = np.asarray(self.retarget(), float)[:2]
+        self.xy = self.true_xy.copy()
+        self.grasp_z = self.true_grasp_z
+
     def _ref(self, eef, goal, t):
         """Point to track: the goal itself, or (smooth) the minimum-jerk reference from the hand
         position at the start of this phase to the goal."""
@@ -220,18 +268,28 @@ class ScriptedPicker:
         self.steps_in_phase += 1
         x, y = self.xy
 
+        if self.retarget is not None and self.attempt > max(1, self.planned_misses) and self.phase == "approach":
+            self.true_xy = np.asarray(self.retarget(), float)[:2]     # a retry follows the bottle if it still moves
+            self.xy = self.true_xy.copy()
+            x, y = self.xy
+
         if self.phase == "approach":
             target = [x, y, self.approach_z]
             action[:3] = p_action(eef, self._ref(eef, target, t), gain=12.0)
             close_xy = np.linalg.norm(eef[:2] - self.xy) < 0.015
-            if (close_xy and abs(eef[2] - target[2]) < 0.02) or t > 100:
+            fingers_open = not self.early_empty_check or self.finger_opening(obs) > FINGERS_OPEN
+            if (close_xy and abs(eef[2] - target[2]) < 0.02 and fingers_open) or t > 100:
                 self._goto("descend", "(timeout)" if t > 100 else "")
 
         elif self.phase == "descend":
             target = [x, y, self.grasp_z]
             action[:3] = p_action(eef, self._ref(eef, target, t), gain=10.0)
             stalled = self._stalled(eef[2])
-            if eef[2] < target[2] + 0.01 or stalled or t > 60:
+            if self.reaim_on_stall and stalled and eef[2] > self.grasp_z + 0.02:
+                self._reaim = True
+                self.attempt += 1
+                self._goto("lift", f"(descent blocked {eef[2] - self.grasp_z:.3f} above the grasp height, re-aiming)")
+            elif eef[2] < target[2] + 0.01 or stalled or t > 60:
                 self.hold_dz = float(eef[2] - BELT_Z)
                 self._goto("grasp", f"(gripper {self.hold_dz:.3f} above the belt{', stalled' if stalled else ''})")
 
@@ -242,20 +300,48 @@ class ScriptedPicker:
             if t >= GRASP_STEPS:
                 self._goto("lift")
 
+        elif self.phase == "lift" and self._reaim:
+            lift_xy = eef[:2] if not self.smooth or self._ref_start is None or t == 0 else self._ref_start[:2]
+            action[:3] = p_action(eef, self._ref(eef, [lift_xy[0], lift_xy[1], self.approach_z], t), gain=10.0)
+            if eef[2] > self.approach_z - 0.02 or t > 60:
+                self._reaim = False
+                self._retarget_true()
+                self._goto("approach", "(re-aimed)")
+
         elif self.phase == "lift":
             self.carry_z = max(SAFE_Z, CARRY_CLEARANCE_Z + self.hold_dz)
             lift_xy = eef[:2] if not self.smooth or self._ref_start is None or t == 0 else self._ref_start[:2]
             action[:3] = p_action(eef, self._ref(eef, [lift_xy[0], lift_xy[1], self.carry_z], t), gain=10.0)
             action[6] = 1.0
-            if eef[2] > self.carry_z - 0.02 or t > 80:
+            if self.slip is not None and self.attempt == 1:
+                if t == 0:
+                    self._slip_z0 = float(eef[2])
+                if self._slip_left is None and eef[2] > self._slip_z0 + self.slip["after_dz"]:
+                    self._slip_left = int(self.slip["steps"])
+                if self._slip_left is not None and self._slip_left > 0:
+                    action[6] = -1.0
+                    self._slip_left -= 1
+                    if self._slip_left == 0:                     # the bottle has dropped: grasp it again
+                        self.attempt += 1
+                        self._retarget_true()
+                        self._goto("approach", "(slipped out, re-grasping)")
+                        action[3:6] = level_action(obs["robot0_eef_quat"])
+                        return action
+            opening_now = self.finger_opening(obs)
+            settled = self._prev_opening is None or abs(opening_now - self._prev_opening) < 0.0005
+            self._prev_opening = opening_now
+            if self.slip is not None or self.early_empty_check:
+                settled = settled and (self._slip_left is None or self._slip_left <= 0)
+            else:
+                settled = True                                   # v3 behaviour
+            empty_early = self.early_empty_check and t >= 3 and opening_now < GRIP_HOLDING and settled
+            if empty_early or ((eef[2] > self.carry_z - 0.02) and settled) or t > 80:
                 opening = self.finger_opening(obs)
                 if opening < GRIP_HOLDING:
                     if self.attempt < self.max_attempts:
                         self.attempt += 1
                         if self.attempt > self.planned_misses:
-                            if self.retarget is not None:
-                                self.true_xy = np.asarray(self.retarget(), float)[:2]
-                            self.xy = self.true_xy.copy()           # retries aim at the true target
+                            self._retarget_true()
                         self._goto("approach", f"(fingers closed on nothing ({opening:.3f}), retrying)")
                     else:
                         self._goto("retreat", "(grasp missed, giving up)")
