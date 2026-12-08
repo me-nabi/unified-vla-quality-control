@@ -147,3 +147,31 @@ Disk on the server: about 45 GB free. The raw recordings take 5.5 GB, the conver
 Failed scenes by cause (one each): defect rode past after the belt restarted 17, dropped (lifted, not in the box) 15, could not grasp 13, belt never stopped 10, good bottle in the box 2. 39 scenes show the gripper re-closing 5+ times on a bottle it already holds (release hesitation, seen over the box in scene 300000). The model samples its plans from noise, so one scene can end differently run to run (scene 300000: 4 of 6 runs right); `eval_joint` now seeds the noise per scene (`--noise-seed`).
 
 v4 targets: 2-defect scenes (53/94), the grasp (36 % of attempts hold), the restart after a miss (`pass`).
+
+## Result: v4 live test (2026-12-07, laptop, RTX 3050)
+
+v4 = `--dataset lerobot_data/conveyor_v4 --name joint_v4 --steps 80000` on an H100 (2026-12-06, 0.39 s/step, ~9 h): 3,102 runs (2,946 train / 156 validation), best step 74,000, validation action loss 0.1404, belt right 99.8 %, defects caught 100 % at 1.0 % good false flags. Hub `me-nabi/smolvla-conveyor-joint-v4`, laptop copy `training_output/hub_v4/final`.
+
+`eval_joint --model training_output/hub_v4/final --scenes 200 --video 5` (same seeds 300000-300199 as v3, noise seeded with `--noise-seed 0`; 149 min). Results in `training_output/hub_v4/eval_200/results.json`.
+
+| | v4 | v3 | teacher |
+|---|---|---|---|
+| Scenes fully right | **174/200 (87 %)** | 143/200 (72 %) | 199/200 |
+| Same 50 scenes as v1 | **45/50** | 36/50 | |
+| 0 / 1 / 2 defects | 17/20, 76/86, **81/94** | 20/20, 70/86, 53/94 | 20/20, 86/86, 93/94 |
+| Defective bottles rejected | **263/274 (96 %)** | 203/274 (74 %) | 273/274 |
+| Good bottles rejected | **21/726** (worse) | 4/726 | 0/726 |
+| Defect frames recognised live | 99.8 %, type right 97.7 % | 95.5 %, 92.7 % | |
+| Good-bottle frames flagged live | **16.7 %** (worse) | 3.1 % | |
+| Gripper closings / holding 1 s later | 696 / 431 (62 %) | 2,177 / 775 (36 %) | |
+| Median hand-to-bottle distance at closing | **0.7 cm** | 4.7 cm | |
+| Timeouts (75 s) | 2 | 34 | |
+| Median time, successful scenes | 31.9 s | 30.5 s | 30.2 s |
+
+Scene by scene: v4 fixed 50 of v3's failures and broke 19 (15 of them by putting a good bottle in the box); 7 fail in both.
+
+Failed scenes by cause: good bottle in the box 15, dropped 10 (9 of them in 2-defect scenes, with the other defect rejected), defect rode past 1. No `grasp`, no `nostop`. The 15 `good` scenes rejected every defective bottle too: without the false picks v4 would be at 189/200.
+
+**What worked:** the grasp (B near misses, C corrections) and two-defect scenes (A, D). The release hesitation is gone (scenes with 5+ failed closings on a bottle that ended in the box: v3 23, v4 0).
+
+**New problem: good bottles seen as defective.** The model stops the belt for a good bottle and picks it; its defect head shows the same error (e.g. scene 300001: a good clear-glass bottle read as "DEFECT crack 0.71"). Validation on recorded frames did not show it (1.0 % good false flags), so it appears only in live scenes. All four designs are affected (good bottles put in the box: glass_500 10/173, glass_250 9/217, glass_330 1/134, pet_330 1/202). Not yet explained; candidates: the v4 lighting and colour changes (F) making reflections look like cracks, glass_500 preferred as the defective bottle in A, and two bottles in view at once in D.
