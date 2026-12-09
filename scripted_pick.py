@@ -1,6 +1,6 @@
 """Scripted pick-and-place of one bottle into the reject bin.
 
-Shared by pipeline_demo.py and inference_smolvla.py, so both use the same,
+Shared by pipeline_demo.py and the teacher demonstrations (data_collection/record_line_v*.py), so all use the same,
 collision-aware motion. The target comes from the vision system (inspection/vision.py):
 where the overhead camera located the bottle and how tall it is. The picker never reads the
 simulator's bottle positions; it checks a grasp by how far the fingers closed.
