@@ -68,7 +68,5 @@ lerobot_data/
 .venv*/
 .cache/
 
-# The README's media: the demo video is kept in git, other videos are not
-!docs/media/*.mp4
 # Downloaded model weights (from the Hugging Face Hub, see README)
 models/
