@@ -44,7 +44,7 @@ Live test on **200 scenes the model never saw** (seeds 300000–300199, same sce
 
 | | |
 |---|---|
-| Start | [me-nabi/smolvla-libero-100k-final](https://huggingface.co/me-nabi/smolvla-libero-100k-final) (SmolVLA fine-tuned on LIBERO), with its vision encoder and connector replaced by an "eye test" fine-tune ([`vla_training/train_eyes.py`](vla_training/train_eyes.py)) that catches 99.4 % of the line's defects |
+| Start | [me-nabi/smolvla-libero-100k-final](https://huggingface.co/me-nabi/smolvla-libero-100k-final) (SmolVLA fine-tuned on LIBERO), with its vision encoder and connector replaced by an "eye test" fine-tune ([`vla_training/train_eyes.py`](vla_training/train_eyes.py)) that catches 99.3 % of the line's defects |
 | Trained | 103.7 M of 450 M parameters: action expert and its projections, defect head, LoRA rank 8 on the last 4 vision layers. Vision encoder and connector frozen |
 | Loss | flow-matching action loss + 0.2 × defect cross-entropy. Idle frames down-weighted (0.3), grasp moments up-weighted (2.0) |
 | Data | **3,102 demonstration runs, 1.41 M frames** (dataset v4: v3's 1,302 runs + 1,800 targeted v4 runs), on the Hub as [me-nabi/conveyor-v4-data](https://huggingface.co/datasets/me-nabi/conveyor-v4-data) |
@@ -82,7 +82,7 @@ python -m vla_training.eval_joint --teacher --scenes 200                        
 
 ## Reproduce the dataset and training
 
-To train without recording, download the finished dataset: `hf download me-nabi/conveyor-v4-data --repo-type dataset --local-dir .` (about 24 GB; it lands in `lerobot_data/conveyor_v4/`). To record it yourself:
+To train without recording, download the finished dataset: `hf download me-nabi/conveyor-v4-data --repo-type dataset --local-dir .` (about 24.5 GB; it lands in `lerobot_data/conveyor_v4/`). To record it yourself:
 
 ```bash
 # v3 base data: whole-line runs and pick-only runs from the scripted teacher

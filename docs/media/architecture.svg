@@ -157,5 +157,5 @@
 <text x="1136" y="784.5" font-size="13" fill="#9aa0ab" font-weight="400" text-anchor="start">for download and resume</text>
 <path d="M970,692 L970,650 L930,650 L930,584" fill="none" stroke="#f5b400" stroke-width="2" marker-end="url(#hf5b400)" stroke-dasharray="6 5"/>
 <text x="980" y="664" font-size="13" fill="#f5b400" font-weight="400" text-anchor="start">weights</text>
-<text x="40" y="846" font-size="13" fill="#9aa0ab" font-weight="400" text-anchor="start">Start: SmolVLA fine-tuned on LIBERO (me-nabi/smolvla-libero-100k-final), with the vision encoder and a defect head pre-trained on defect images (the “eye test”, 99.4 % caught).</text>
+<text x="40" y="846" font-size="13" fill="#9aa0ab" font-weight="400" text-anchor="start">Start: SmolVLA fine-tuned on LIBERO (me-nabi/smolvla-libero-100k-final), with the vision encoder and a defect head pre-trained on defect images (the “eye test”, 99.3 % caught).</text>
 </svg>

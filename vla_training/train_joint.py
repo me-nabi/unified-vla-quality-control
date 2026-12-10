@@ -15,7 +15,7 @@ One model, one forward pass per frame:
   * starts from the LIBERO-trained SmolVLA (me-nabi/smolvla-libero-100k-final)
   * its vision encoder and connector are replaced by the ones the eye test trained
     (training_output/eyes/finetuned/best.pt), and the defect head starts from the eye test's head,
-    so detection begins at the eye test's level (99.4 % on the 5 defects the line uses)
+    so detection begins at the eye test's level (99.3 % on the 5 defects the line uses)
   * vision encoder and connector stay frozen by default (the eye test's quality is kept exactly;
     nothing in the action loss can wash the defect features out). --train-connector lets the
     connector learn from the defect loss only.
