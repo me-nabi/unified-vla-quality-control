@@ -106,7 +106,7 @@ The laptop needs about 11 h to convert the v4 recordings, because the AV1 video 
 .venv/bin/hf auth login                    # once; paste the WRITE token at the prompt
 .venv/bin/python -m vla_training.hub_sync push-recordings --repo me-nabi/conveyor-v4-recordings
 
-# 2. server, in ~/vla-defect-rejection (git pull first): download and check every file's size
+# 2. server, in ~/unified-vla-quality-control (git pull first): download and check every file's size
 .venv/bin/python -m vla_training.hub_sync pull-recordings --repo me-nabi/conveyor-v4-recordings
 
 # 3. server: convert the 5 modes in parallel, merge with conveyor_v3 -> lerobot_data/conveyor_v4,

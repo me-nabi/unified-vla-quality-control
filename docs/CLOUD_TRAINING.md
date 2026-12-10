@@ -78,7 +78,7 @@ Before deploying the H200 launchable:
 ### Once, on your laptop
 
 ```bash
-cd ~/vla-defect-rejection
+cd ~/unified-vla-quality-control
 git add -A && git commit -m "..." && git push        # the code the servers will clone
 export HF_TOKEN=hf_...                               # write token (huggingface.co/settings/tokens)
 .venv/bin/python -m vla_training.hub_sync push-data --repo me-nabi/conveyor-v3-data
@@ -91,7 +91,7 @@ export HF_TOKEN=hf_...                               # write token (huggingface.
 ```bash
 echo ${HF_TOKEN:+HF_TOKEN is set}            # the launchable parameter; else: export HF_TOKEN=hf_...
 nvidia-smi                                   # H200 free? driver 560+?
-git clone https://github.com/me-nabi/vla-defect-rejection.git && cd vla-defect-rejection
+git clone https://github.com/me-nabi/unified-vla-quality-control.git && cd unified-vla-quality-control
 nohup bash vla_training/run_joint_training.sh \
       --hub-data me-nabi/conveyor-v3-data \
       --hub-repo me-nabi/smolvla-conveyor-joint-v3 > run.log 2>&1 &
@@ -117,7 +117,7 @@ Deploy any of the three servers and run the **same commands**. The training down
 ### Live tests while it trains (RTX Pro 6000, L40S or your laptop)
 
 ```bash
-git clone https://github.com/me-nabi/vla-defect-rejection.git && cd vla-defect-rejection
+git clone https://github.com/me-nabi/unified-vla-quality-control.git && cd unified-vla-quality-control
 bash tools/setup_line_env.sh && source .venv/bin/activate
 python -m vla_training.hub_sync pull-model --repo me-nabi/smolvla-conveyor-joint-v3 --path checkpoints/best
 MUJOCO_GL=egl python -m vla_training.eval_joint --model training_output/hub/checkpoints/best --video 5

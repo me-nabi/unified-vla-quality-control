@@ -1,4 +1,4 @@
-# VLA Defect Rejection
+# Unified VLA for Industrial Quality Control: Perception, Detection, Decision and Manipulation in One Network
 
 **One vision-language-action model runs a whole quality-control station on a simulated bottling line.** It watches four cameras, decides which bottles are defective, stops the conveyor belt, picks the bad bottle, and places it in the reject box. When it misses a grasp, it notices and tries again. No separate detector, no scripted motion: a single [SmolVLA](https://huggingface.co/papers/2506.01844) does all of it, in one forward pass.
 
@@ -10,7 +10,7 @@
 
 Built on **[LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO)** (robosuite + MuJoCo) and **[LeRobot](https://github.com/huggingface/lerobot)**. Simulation only: the robot, the bottles and the line are all simulated.
 
-**Model:** [🤗 me-nabi/smolvla-conveyor-defect-rejection](https://huggingface.co/me-nabi/smolvla-conveyor-defect-rejection) (the final v4 weights; see [Use the trained model](#use-the-trained-model)).
+**Model:** [🤗 me-nabi/unified-vla-quality-control](https://huggingface.co/me-nabi/unified-vla-quality-control) (the final v4 weights; see [Use the trained model](#use-the-trained-model)).
 
 ## Results
 
@@ -70,7 +70,7 @@ bash tools/setup_line_env.sh          # once: ./.venv with Python 3.12, torch, l
 source .venv/bin/activate
 export MUJOCO_GL=egl                  # headless rendering
 
-hf download me-nabi/smolvla-conveyor-defect-rejection --local-dir models/joint_v4
+hf download me-nabi/unified-vla-quality-control --local-dir models/joint_v4
 
 # live test: the model runs the line alone on new scenes
 python -m vla_training.eval_joint --model models/joint_v4 --scenes 20 --video 3

@@ -612,10 +612,12 @@ def build():
                  ("still get flagged (21 of 726 rejected).", "Bold", 40, (255, 255, 255)),
                  ("Next: more varied good-bottle data", "Semibold", 34, (215, 215, 215)),
                  ("and fewer false alarms.", "Semibold", 34, (215, 215, 215))], spacing=8)
-    out_t = Text([("VLA DEFECT REJECTION", "Black", 64, (255, 255, 255))], align="center")
-    out_s = Text([("One VLA: belt  ·  detection  ·  pick  ·  place", "Bold", 34, (255, 255, 255)),
+    out_t = Text([("UNIFIED VLA FOR", "Black", 58, (255, 255, 255)),
+                  ("INDUSTRIAL QUALITY CONTROL", "Black", 58, (255, 255, 255))], align="center", spacing=6)
+    out_s = Text([("Perception  ·  Detection  ·  Decision  ·  Manipulation", "Bold", 32, (255, 255, 255)),
+                  ("in one network", "Bold", 32, (255, 255, 255)),
                   ("SmolVLA  ·  LeRobot  ·  LIBERO (robosuite + MuJoCo)", "Semibold", 32, ACCENT),
-                  ("Code: github.com/me-nabi/vla-defect-rejection", "Medium", 30, (225, 225, 225))],
+                  ("Code: github.com/me-nabi/unified-vla-quality-control", "Medium", 30, (225, 225, 225))],
                  align="center", spacing=14)
 
     def outro_draw(img, tl, dur):
@@ -626,9 +628,9 @@ def build():
         nx_t.draw(img, 60, 330, a)
         b = ramp(tl, 5.2, 0.7)
         box(img, 0, 0, W, H, INK, 0.55 * b)
-        out_t.draw(img, 60, 560 + 20 * (1 - b), b)
-        box(img, W // 2 - 70 * b, 660, W // 2 + 70 * b, 666, ACCENT, b)
-        out_s.draw(img, 60, 700, ramp(tl, 5.7, 0.7))
+        out_t.draw(img, 60, 500 + 20 * (1 - b), b)
+        box(img, W // 2 - 70 * b, 664, W // 2 + 70 * b, 670, ACCENT, b)
+        out_s.draw(img, 60, 704, ramp(tl, 5.7, 0.7))
     segs.append(BrollSeg("outro", 0.0, "outro_wide", outro_draw, dim=0.0, blur=1.4))
     # stretch the outro so the cut is exactly 2:30 (crossfades overlap 0.3 s each)
     xf = 0.3
@@ -822,10 +824,10 @@ def make_music(starts, total, path=MUSIC):
 
 
 def mux(video, out, starts, total):
-    """the video with the music, loudness-normalised (-16 LUFS, peaks -1.5 dB)"""
+    """the video with the music, quiet background level: softened top end, -25 LUFS (peaks -6 dB)"""
     wav = make_music(starts, total)
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", video, "-i", wav, "-map", "0:v", "-map", "1:a",
-                    "-c:v", "copy", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-c:a", "aac",
+                    "-c:v", "copy", "-af", "lowpass=f=3800,loudnorm=I=-25:TP=-6:LRA=11", "-ar", "48000", "-c:a", "aac",
                     "-b:a", "192k", "-shortest", "-movflags", "+faststart", out], check=True)
 
 
