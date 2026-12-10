@@ -9,7 +9,8 @@
 
 Built on **[LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO)** (robosuite + MuJoCo) and **[LeRobot](https://github.com/huggingface/lerobot)**. Simulation only: the robot, the bottles and the line are all simulated.
 
-**Model:** [🤗 me-nabi/unified-vla-quality-control](https://huggingface.co/me-nabi/unified-vla-quality-control) (the final v4 weights; see [Use the trained model](#use-the-trained-model)).
+**Model:** [🤗 me-nabi/unified-vla-quality-control](https://huggingface.co/me-nabi/unified-vla-quality-control) (the final v4 weights; see [Use the trained model](#use-the-trained-model)).  
+**Dataset:** [🤗 me-nabi/conveyor-v4-data](https://huggingface.co/datasets/me-nabi/conveyor-v4-data) (3,102 runs, 1.41 M frames, LeRobot format; the data this model was trained on).
 
 ## Results
 
@@ -46,7 +47,7 @@ Live test on **200 scenes the model never saw** (seeds 300000–300199, same sce
 | Start | [me-nabi/smolvla-libero-100k-final](https://huggingface.co/me-nabi/smolvla-libero-100k-final) (SmolVLA fine-tuned on LIBERO), with its vision encoder and connector replaced by an "eye test" fine-tune ([`vla_training/train_eyes.py`](vla_training/train_eyes.py)) that catches 99.4 % of the line's defects |
 | Trained | 103.7 M of 450 M parameters: action expert and its projections, defect head, LoRA rank 8 on the last 4 vision layers. Vision encoder and connector frozen |
 | Loss | flow-matching action loss + 0.2 × defect cross-entropy. Idle frames down-weighted (0.3), grasp moments up-weighted (2.0) |
-| Data | **3,102 demonstration runs, 1.41 M frames** (dataset v4: v3's 1,302 runs + 1,800 targeted v4 runs) |
+| Data | **3,102 demonstration runs, 1.41 M frames** (dataset v4: v3's 1,302 runs + 1,800 targeted v4 runs), on the Hub as [me-nabi/conveyor-v4-data](https://huggingface.co/datasets/me-nabi/conveyor-v4-data) |
 | Compute | 80,000 steps, batch 32, one H100, about 9 hours. Best step 74,000 |
 
 **Demonstrations with planned mistakes.** A scripted teacher with full knowledge of the scene records the demonstrations. 600 of them contain a deliberate mistake (the grasp aimed 2.5–4.5 cm beside the bottle, or closing above the cap) followed by the correct recovery. The mistake's frames are left out of the loss; the recovery is learned. Another 400 push the arm 2–4 cm off course and record the teacher's correction. That is where the re-grasp in the video comes from. The rest of v4 adds two-defect scenes, crowded belts, shifted layouts, and lighting/colour/camera randomization in half the runs. Every run passes a quality gate ([`data_collection/validate_v4.py`](data_collection/validate_v4.py)) before it is kept. Full description: [docs/DATASET_V4.md](docs/DATASET_V4.md).
@@ -80,6 +81,8 @@ python -m vla_training.eval_joint --teacher --scenes 200                        
 `eval_joint` writes `results.json` (per scene: success, cause of failure, defects caught, grasp attempts) and, with `--video n`, a video of the first *n* scenes with all four cameras. It runs on a 6 GB laptop GPU (RTX 3050). A scene takes about 45 s.
 
 ## Reproduce the dataset and training
+
+To train without recording, download the finished dataset: `hf download me-nabi/conveyor-v4-data --repo-type dataset --local-dir .` (about 24 GB; it lands in `lerobot_data/conveyor_v4/`). To record it yourself:
 
 ```bash
 # v3 base data: whole-line runs and pick-only runs from the scripted teacher
@@ -133,7 +136,7 @@ Cloud training (dataset in from the Hub, checkpoints out, resume on any server):
 - [x] Scripted line with a vision inspection station trained on simulated images
 - [x] One SmolVLA for belt control, defect detection and pick-and-place
 - [x] Recovery from missed grasps, learned from demonstrations with planned mistakes
-- [x] Final model on the Hugging Face Hub
+- [x] Final model and training dataset on the Hugging Face Hub
 - [ ] Fewer false alarms on good bottles (more varied good-bottle data, live hard-negative mining)
 - [ ] Broader randomization and a real-image test set
 
