@@ -1,6 +1,4 @@
-# Unified VLA for Industrial Quality Control
-
-### Perception, Detection, Decision and Manipulation in One Network
+# Unified VLA for Industrial Quality Control: <sub>Perception, Detection, Decision and Manipulation in One Network</sub>
 
 **One vision-language-action model runs a whole quality-control station on a simulated bottling line.** It watches four cameras, decides which bottles are defective, stops the conveyor belt, picks the bad bottle, and places it in the reject box. When it misses a grasp, it notices and tries again. No separate detector, no scripted motion: a single [SmolVLA](https://huggingface.co/papers/2506.01844) does all of it, in one forward pass.
 
