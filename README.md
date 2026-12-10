@@ -34,16 +34,7 @@ Live test on **200 scenes the model never saw** (seeds 300000–300199, same sce
 
 ## How it works
 
-<p align="center"><img src="docs/media/one_vla.jpg" width="380" alt="How it works: one VLA spots the defective bottle, stops the conveyor belt, picks the bottle off the belt and places it in the reject box, from the same 4 camera feeds in one forward pass"></p>
-
-```
- agentview 256 px ─┐
- wrist cam 512 px ─┤                             ┌─► action chunk: 50 steps × 8
- pick cam front ───┼─► SmolVLA (450 M) ──────────┤     6 arm (end-effector deltas) + gripper + belt run/stop
- pick cam back ────┤   SigLIP + SmolVLM2 (16 L)  │
- 12-d robot state ─┤   + flow-matching action    └─► defect head on the pick-camera tokens:
- instruction ──────┘     expert                        none · good · missing cap · tilted cap · low fill · crack · dent
-```
+<p align="center"><img src="docs/media/architecture.svg" width="100%" alt="System architecture. Runtime loop: the simulated line (LIBERO, robosuite, MuJoCo) gives four camera images, the 12-number robot state and the instruction to SmolVLA (450 M parameters): SigLIP vision encoder with LoRA, connector, SmolVLM2 language model with 16 layers, and a flow-matching action expert. It outputs a 50 x 8 action chunk (arm end-effector deltas, gripper, belt run/stop) that a 20 Hz controller executes, and a defect head names the defect. Training: scripted teacher, quality gate, LeRobot dataset v4 (3,102 runs, 1.41 M frames), training on one H100, Hugging Face Hub."></p>
 
 - **Inputs:** four cameras (an overhead view, a tilted wrist camera with the fingertips in view, and two close-ups of the pick area), 12 numbers of robot state (7 joints, finger joint, hand position, finger opening), and one fixed instruction: *"inspect the bottles on the conveyor and put every defective bottle in the reject box"*.
 - **Outputs:** 50 future actions of 8 numbers each: the arm's end-effector motion (through an operational-space controller), the gripper, and **the belt command**. A small defect head reads the close-up camera tokens and names what is at the pick area. The model re-plans every 10 control steps (20 Hz control).
