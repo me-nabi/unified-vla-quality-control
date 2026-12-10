@@ -106,7 +106,7 @@ Cloud training (dataset in from the Hub, checkpoints out, resume on any server):
 | [`scripted_pick.py`](scripted_pick.py) | The scripted teacher's pick-and-place: minimum-jerk moves, planned misses and corrections |
 | [`pipeline_demo.py`](pipeline_demo.py), [`inspection/`](inspection/) | The line itself (reset, belt, bookkeeping) and the first project stage: a separate ResNet-18 inspection station + scripted robot ([below](#project-history)) |
 | [`libero/`](libero/) | LIBERO with this project's environment: [`conveyor_belt_manipulation.py`](libero/libero/envs/problems/conveyor_belt_manipulation.py) (belt physics, cameras, success check), [`inspection_defects.py`](libero/libero/envs/inspection_defects.py) (defects and harmless variation), the belt arena and warehouse props |
-| [`tools/`](tools/) | Bottle and texture generators, the environment setup, and [`showcase_video.py`](tools/showcase_video.py) (deterministic replays from any camera, edge-case clips) |
+| [`tools/`](tools/) | Bottle and texture generators, the environment setup, and the training-package builder |
 | [`docs/`](docs/) | [DATASET_V4.md](docs/DATASET_V4.md) (data, quality gate, v3/v4 results), [DATASET_ANALYSIS.md](docs/DATASET_ANALYSIS.md) (v3 gaps and the data plan), [CLOUD_TRAINING.md](docs/CLOUD_TRAINING.md) |
 
 ## The simulation
